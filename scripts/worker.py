@@ -10,8 +10,12 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--data', default=str(Path.home() / '.trugvox'))
     p.add_argument('--once', action='store_true')
+    p.add_argument('--kind',choices=['delivery','transcription'],default='delivery')
     args = p.parse_args()
-    worker = configured_worker(Path(args.data) / 'trugvox.db')
+    if args.kind=='transcription':
+        from backend.transcription import configured_transcription
+        worker=configured_transcription(Path(args.data)/'trugvox.db')
+    else:worker = configured_worker(Path(args.data) / 'trugvox.db')
     try:
         while True:
             state = worker.run_once()

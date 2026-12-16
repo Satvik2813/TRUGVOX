@@ -18,6 +18,8 @@ class DeliveryWorker:
                     c.execute(f'ALTER TABLE outbox ADD COLUMN {name} {sql_type}')
             c.execute('''CREATE TABLE IF NOT EXISTS cloud_receipts(
               complaint_id TEXT PRIMARY KEY, remote_version INTEGER NOT NULL, event_id TEXT NOT NULL)''')
+            c.execute('''CREATE TABLE IF NOT EXISTS transcripts(complaint_id TEXT PRIMARY KEY REFERENCES complaints(id),
+              checksum TEXT NOT NULL,result TEXT NOT NULL,created REAL NOT NULL)''')
             # Historical events predate snapshots. Never fabricate their historical contents.
             c.execute("UPDATE outbox SET status='SUPERSEDED',error='Legacy event has no historical snapshot' WHERE snapshot IS NULL AND version<>(SELECT version FROM complaints WHERE id=complaint_id)")
             c.execute('''UPDATE outbox SET snapshot=(SELECT json_object(
@@ -25,16 +27,19 @@ class DeliveryWorker:
               'status',c.status,'media',c.media,'checksum',c.checksum) FROM complaints c WHERE c.id=complaint_id)
               WHERE snapshot IS NULL AND version=(SELECT version FROM complaints WHERE id=complaint_id)''')
             c.executescript('''
-            CREATE TRIGGER IF NOT EXISTS snapshot_outbox AFTER INSERT ON outbox BEGIN
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS snapshot_outbox;
+            CREATE TRIGGER snapshot_outbox AFTER INSERT ON outbox BEGIN
               UPDATE outbox SET snapshot=(SELECT json_object('id',c.id,'version',c.version,
                 'payload',json(c.payload),'review',json(c.review),'status',c.status,
-                'media',c.media,'checksum',c.checksum) FROM complaints c WHERE c.id=NEW.complaint_id)
+                'media',c.media,'checksum',c.checksum,'transcript',json((SELECT result FROM transcripts WHERE complaint_id=c.id))) FROM complaints c WHERE c.id=NEW.complaint_id)
               WHERE id=NEW.id;
             END;
             CREATE TRIGGER IF NOT EXISTS immutable_snapshot BEFORE UPDATE OF snapshot ON outbox
               WHEN OLD.snapshot IS NOT NULL AND NEW.snapshot IS NOT OLD.snapshot BEGIN
               SELECT RAISE(ABORT,'Outbox snapshot is immutable');
             END;
+            COMMIT;
             ''')
 
     @contextmanager
@@ -80,7 +85,7 @@ class DeliveryWorker:
                            now + delay, job['id'], job['lease_token'], now))
             if not r.rowcount:
                 raise ValueError('Delivery lease expired or was reclaimed')
-            if state == 'DONE':
+            if state == 'DONE' and receipt.get('provider')!='google':
                 c.execute('INSERT INTO cloud_receipts VALUES(?,?,?) ON CONFLICT(complaint_id) DO UPDATE SET remote_version=excluded.remote_version,event_id=excluded.event_id',
                           (job['complaint_id'], receipt['version'], job['id']))
             c.execute('INSERT INTO audit(complaint_id,event,detail,created) VALUES(?,?,?,?)',
@@ -115,17 +120,23 @@ def configured_worker(path):
     if os.environ.get('TRUGVOX_SYNC_ENABLED') != '1':
         return DeliveryWorker(path)
     names = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_USER_TOKEN', 'TRUGVOX_ORGANIZATION_ID']
-    if any(not os.environ.get(name) for name in names):
-        return DeliveryWorker(path)
-    try:
-        uuid.UUID(os.environ['TRUGVOX_ORGANIZATION_ID'])
-        if not os.environ['SUPABASE_URL'].startswith('https://'):
-            raise ValueError('HTTPS required')
-    except ValueError:
-        return DeliveryWorker(path)
     client = httpx.Client(timeout=30, follow_redirects=False)
-    adapter = SupabaseAdapter(client, os.environ['SUPABASE_URL'], os.environ['SUPABASE_ANON_KEY'], os.environ['SUPABASE_USER_TOKEN'], enabled=True)
-    worker = DeliveryWorker(path, SupabaseDelivery(adapter, os.environ['TRUGVOX_ORGANIZATION_ID']), enabled=True)
+    handler=None
+    if all(os.environ.get(name) for name in names):
+        try:
+            uuid.UUID(os.environ['TRUGVOX_ORGANIZATION_ID'])
+            adapter=SupabaseAdapter(client,os.environ['SUPABASE_URL'],os.environ['SUPABASE_ANON_KEY'],os.environ['SUPABASE_USER_TOKEN'],enabled=True)
+            handler=SupabaseDelivery(adapter,os.environ['TRUGVOX_ORGANIZATION_ID'])
+        except ValueError:pass
+    if os.environ.get('TRUGVOX_GOOGLE_DELIVERY_ENABLED')=='1':
+        required=['GOOGLE_ACCESS_TOKEN','GOOGLE_DRIVE_FOLDER_ID','GOOGLE_SPREADSHEET_ID']
+        if not all(os.environ.get(name) for name in required):
+            client.close();return DeliveryWorker(path)
+        from backend.google_delivery import GoogleDelivery,GooglePipeline
+        from backend.transports import GoogleAdapter
+        google=GoogleDelivery(path,GoogleAdapter(client,os.environ['GOOGLE_ACCESS_TOKEN'],enabled=True),os.environ['GOOGLE_SPREADSHEET_ID'],os.environ['GOOGLE_DRIVE_FOLDER_ID'])
+        handler=GooglePipeline(google,handler)
+    worker = DeliveryWorker(path,handler,enabled=handler is not None)
     worker.client = client
     return worker
 
@@ -139,6 +150,7 @@ class SupabaseDelivery:
                     'original_text': p['text'], 'sensitive_hr': p.get('sensitive_hr', False),
                     'event_id': event_id, 'local_version': snapshot['version'], 'source_payload': p,
                     'local_review': snapshot['review'], 'status': snapshot['status'], 'audio_checksum': snapshot['checksum']}
+        document['transcript']=snapshot.get('transcript')
         try:
             result = self.adapter.compare_and_swap(snapshot['id'], expected_version, document)
         except ConflictError:

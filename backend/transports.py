@@ -6,23 +6,28 @@ import httpx
 
 class OfflineError(RuntimeError): pass
 class ProviderError(RuntimeError): pass
+class AmbiguousProviderError(ProviderError): pass
 class ConflictError(RuntimeError): pass
 
 class OnlineAdapter:
     def __init__(self, client: httpx.Client, *, enabled=False):
         self.client, self.enabled = client, enabled
 
-    def request(self, method, url, **kwargs):
+    def request(self, method, url, *, accepted_statuses=(), **kwargs):
         if not self.enabled:
             raise OfflineError('Online integration is disabled')
         try:
             r = self.client.request(method, url, **kwargs)
-        except httpx.HTTPError as exc:
-            raise ProviderError('Provider connection failed') from None
+        except httpx.HTTPError:
+            raise AmbiguousProviderError('Provider connection outcome is unknown') from None
+        if r.status_code in accepted_statuses:
+            return r
         if r.status_code == 409:
             raise ConflictError('Remote version conflict; human review required')
         if not r.is_success:
-            raise ProviderError(f'Provider request failed (HTTP {r.status_code})')
+            error=ProviderError(f'Provider request failed (HTTP {r.status_code})')
+            error.status_code=r.status_code
+            raise error
         return r
 
 class GoogleAdapter(OnlineAdapter):

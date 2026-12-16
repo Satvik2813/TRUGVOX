@@ -37,7 +37,7 @@
 
 ## Pending implementation
 
-Cloud conflict reconciliation and OAuth/session refresh; Google pipeline delivery and resumable Drive uploads; transcription worker; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
+Cloud conflict reconciliation and OAuth/session refresh; live Google/Groq permission and provider acceptance tests; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
 
 ## Implemented in the fourth development pass
 
@@ -66,3 +66,12 @@ Qwen/Qwen3.8-27B has a public model page located by search. License, architectur
 - Added scope-aware overview filters and actual-data aggregation; separated intake into New feedback with explicit HR confidentiality selector.
 - Preserved local review, incidents, imports, reports, roles, delivery visibility and exports. Themes work without external assets.
 - Desktop/mobile and dark/light views checked in the browser. Reference findings and implementation mapping: UI_REFERENCE_ANALYSIS.md. No imported demo counts or model outputs.
+
+
+## Google delivery, transcription and channel pages
+
+- Connected Google-first outbox delivery with per-stage persistent checkpoints, dedicated Sheets event tab/header validation, reserved RAW rows and replay readback. Mismatched rows stop with conflicts; no unrelated existing content is overwritten intentionally.
+- Stable Drive-generated IDs and resumable 1 MiB uploads preserve session/progress across restart. Local SHA-256 and provider MD5 verify original bytes before publishing references.
+- Separate online-only transcription worker validates transcripts and timed segments, preserves original text/audio and human corrections, audits completion and queues new versions. Rate limits retry; unknown outcomes pause for explicit administrator review to avoid blind repeat requests.
+- Google and transcription are disabled without independent explicit configuration. No real provider requests were made; mocked HTTP recovery tests pass. See GOOGLE_AND_TRANSCRIPTION.md for limits, single-writer assumptions and access requirements.
+- Added separate redesigned Online reviews, In-app feedback, Staff notes and Call centre pages with direct URLs, channel guidance, HR scoping and optional call audio. Evidence viewer displays original-language transcripts/segments.

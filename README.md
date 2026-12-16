@@ -23,4 +23,7 @@ AI predictions are unavailable until verified artifacts and official taxonomy ar
 See [project state](docs/PROJECT_STATE.md), [acceptance report](docs/ACCEPTANCE_REPORT.md), and [architecture](docs/ARCHITECTURE.md). No public deployment or remote push has been performed.
 
 
-The current frontend adapts the owner's RetailPulse sidebar/dashboard patterns to TRUGVOX. See [UI reference analysis](docs/UI_REFERENCE_ANALYSIS.md). Local roles and Supabase outbox delivery configuration are described in [delivery and access](docs/DELIVERY_AND_ACCESS.md). The delivery worker defaults to disabled and requires explicit online configuration; prepared Google/Groq transports are not yet connected to it.
+The current frontend adapts the owner's RetailPulse sidebar/dashboard patterns to TRUGVOX. See [UI reference analysis](docs/UI_REFERENCE_ANALYSIS.md). Local roles and Supabase outbox delivery configuration are described in [delivery and access](docs/DELIVERY_AND_ACCESS.md). The delivery worker defaults to disabled and requires explicit online configuration; Google Drive/Sheets delivery and a separate Groq transcription worker are now connected, with independent explicit opt-in. See [Google and transcription](docs/GOOGLE_AND_TRANSCRIPTION.md).
+
+
+Dedicated feedback pages: [Online reviews](http://127.0.0.1:8000/intake/online), [In-app feedback](http://127.0.0.1:8000/intake/in-app), [Staff notes](http://127.0.0.1:8000/intake/staff), and [Call centre](http://127.0.0.1:8000/intake/call-centre). Recordings and transcripts remain distinct evidence.

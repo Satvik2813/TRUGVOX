@@ -34,6 +34,6 @@ The initial cloud migration must already be applied and the authenticated user p
 .\.venv\Scripts\python scripts/worker.py --once
 ```
 
-Current provider pipeline is Supabase complaint delivery only. Google Sheets/Drive and audio transcription are not connected to it. OAuth/session refresh, full online architecture ordering, resumable media, cloud incident/review transport and conflict-resolution UI remain pending. A worker failure never marks model analysis or transcription successful. No external request was executed during this development pass.
+The initial Supabase-only pipeline has been extended with checkpointed Google Drive/Sheets delivery and a separate online transcription worker. See GOOGLE_AND_TRANSCRIPTION.md for the current opt-in configuration and recovery behavior. OAuth/session refresh, full online architecture ordering, resumable media, cloud incident/review transport and conflict-resolution UI remain pending. A worker failure never marks model analysis or transcription successful. No external request was executed during this development pass.
 
 Verification: API boundary tests cover wrong-store/region access, HR visibility, aggregate/export/job leakage, direct IDs, read-only writes, reviewer restrictions, immediate revocation and actor audits. Worker tests cover disabled mode, ordered immutable snapshots, backoff, expired-lease recovery, stale-worker rejection, lost-response reconciliation, conflicts, attempt exhaustion and administrator-only retry.

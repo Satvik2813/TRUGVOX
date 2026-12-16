@@ -147,6 +147,11 @@ def create_app(data_dir=None, token=None):
         return result
 
     @app.get('/')
+    @app.get('/intake')
+    @app.get('/intake/online')
+    @app.get('/intake/in-app')
+    @app.get('/intake/staff')
+    @app.get('/intake/call-centre')
     def index():
         return FileResponse(ROOT / 'web' / 'index.html')
 
@@ -161,6 +166,14 @@ def create_app(data_dir=None, token=None):
     @app.get('/shell.js')
     def shell_script():
         return FileResponse(ROOT / 'web' / 'shell.js', media_type='text/javascript')
+
+    @app.get('/channels.js')
+    def channels_script():
+        return FileResponse(ROOT/'web'/'channels.js',media_type='text/javascript')
+
+    @app.get('/channels.css')
+    def channels_style():
+        return FileResponse(ROOT/'web'/'channels.css',media_type='text/css')
 
     @app.get('/api/v1/health')
     def health():
@@ -200,7 +213,9 @@ def create_app(data_dir=None, token=None):
             r = c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone()
             if not r:
                 raise HTTPException(404, 'Complaint not found')
-            return {**public(r), 'history': [dict(x) for x in c.execute('SELECT * FROM audit WHERE complaint_id=? ORDER BY id', (cid,))]}
+            transcript=c.execute('SELECT result FROM transcripts WHERE complaint_id=?',(cid,)).fetchone()
+            return {**public(r), 'transcript':json.loads(transcript[0]) if transcript else None,
+                    'history': [dict(x) for x in c.execute('SELECT * FROM audit WHERE complaint_id=? ORDER BY id', (cid,))]}
 
     @app.post('/api/v1/complaints/{cid}/review', dependencies=[Depends(auth)])
     def review(cid: str, body: Review):
@@ -286,23 +301,27 @@ def create_app(data_dir=None, token=None):
     register_overview(app, db, auth)
     from backend.delivery import configured_worker
     worker = configured_worker(data / 'trugvox.db')
+    from backend.transcription import configured_transcription
+    transcription=configured_transcription(data / 'trugvox.db')
     app.state.delivery_worker = worker
+    app.state.transcription_worker=transcription
 
     @asynccontextmanager
     async def delivery_lifespan(app):
         stop = asyncio.Event()
         async def loop():
             while not stop.is_set():
-                try:
-                    await asyncio.to_thread(worker.run_once)
-                except Exception:
-                    # A stale lease is recovered next cycle; never crash the local app.
-                    pass
+                for engine in (worker,transcription):
+                    try:
+                        await asyncio.to_thread(engine.run_once)
+                    except Exception:
+                        # Worker recovery is independent; never block the other engine or local UI.
+                        pass
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=2)
                 except TimeoutError:
                     pass
-        task = asyncio.create_task(loop()) if worker.enabled else None
+        task = asyncio.create_task(loop()) if worker.enabled or transcription.enabled else None
         try:
             yield
         finally:
@@ -311,14 +330,33 @@ def create_app(data_dir=None, token=None):
                 await task
             if hasattr(worker, 'client'):
                 worker.client.close()
+            if hasattr(transcription,'client'):transcription.client.close()
     app.router.lifespan_context = delivery_lifespan
 
     @app.get('/api/v1/delivery', dependencies=[Depends(auth)])
     def delivery_status():
         with db() as c:
             rows = [dict(r) for r in c.execute('SELECT id,complaint_id,version,status,attempts,next_attempt,error,lease_until FROM visible_outbox ORDER BY rowid DESC LIMIT 500')]
-        return {'enabled': worker.enabled, 'provider': 'supabase' if worker.enabled else None,
-                'reason': 'Configured Supabase delivery worker' if worker.enabled else 'Offline: explicit sync enablement and all runtime credentials required', 'events': rows}
+        return {'enabled': worker.enabled, 'provider': type(worker.handler).__name__ if worker.enabled else None,
+                'transcription_enabled':transcription.enabled,
+                'reason': 'Configured delivery worker' if worker.enabled else 'Offline: explicit sync enablement and all runtime credentials required', 'events': rows}
+
+    class TranscriptionRetry(BaseModel):
+        note:str=Field(min_length=1,max_length=500)
+        provider_checked:bool=False
+
+    @app.post('/api/v1/transcription/{jid}/retry',dependencies=[Depends(auth)])
+    def retry_transcription(jid:str,body:TranscriptionRetry):
+        if principal.get().role!='admin':raise HTTPException(403,'Administrator role required')
+        if not body.note.strip() or not body.provider_checked:raise HTTPException(422,'Confirm provider outcome was checked and provide a justification')
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute("SELECT * FROM visible_jobs WHERE id=? AND kind='TRANSCRIPTION'",(jid,)).fetchone()
+            if not row:raise HTTPException(404,'Transcription job not found')
+            changed=c.execute("UPDATE jobs SET status='PENDING',attempts=0,next_attempt=0,error=NULL WHERE id=? AND status IN ('FAILED','REVIEW_REQUIRED')",(jid,))
+            if not changed.rowcount:raise HTTPException(409,'Only failed or uncertain transcription jobs can be retried')
+            event(c,row['complaint_id'],'TRANSCRIPTION_RETRY_AUTHORIZED',{'job_id':jid,'note':body.note,'provider_checked':True})
+        return {'status':'PENDING','enabled':transcription.enabled}
 
     class Retry(BaseModel):
         note: str = Field(min_length=1, max_length=500)

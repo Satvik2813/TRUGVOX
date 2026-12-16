@@ -5,13 +5,13 @@ Full product acceptance: NOT PASSED. Local operations, exports, privacy and mock
 Commands:
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q --basetemp=.test-tmp-14
+.\.venv\Scripts\python -m pytest -q --basetemp=.test-tmp-19
 .\.venv\Scripts\python -m compileall -q backend scripts
 node --check web/operations.js
 node tools/test-rls.mjs
 ```
 
-Actual output: [test-output.txt](test-output.txt). Thirty-three tests passed, with one Starlette/AnyIO deprecation warning. Coverage includes intake/restart, idempotency, auth and throttling, review conflicts/audits, audio preservation, CSV formula protection, evidence/taxonomy validation, unavailable inference, incident transitions, CSV import/search/analytics/jobs, leased queue recovery/backoff/conflicts, backup/restore, report date validation, host/origin protections and security headers.
+Actual output: [test-output.txt](test-output.txt). Forty-five tests passed, with one Starlette/AnyIO deprecation warning. Coverage includes intake/restart, idempotency, auth and throttling, review conflicts/audits, audio preservation, CSV formula protection, evidence/taxonomy validation, unavailable inference, incident transitions, CSV import/search/analytics/jobs, leased queue recovery/backoff/conflicts, backup/restore, report date validation, host/origin protections and security headers.
 
 Browser checks: logged into the actual loopback app with its local operator token; verified empty dashboard totals, review filter controls and store analytics empty states. No fake records seeded. The live dashboard remains open for user review. Full intake-to-incident browser interaction has not yet been tested; corresponding APIs have automated tests.
 
@@ -28,3 +28,9 @@ See SECURITY.md, CLOUD_CONTRACT.md and LOCAL_WORKFLOWS.md for known limitations.
 Fourth-pass checks cover local store/region/HR access for read endpoints, aggregates, exports and direct IDs; write-role restrictions, revoked-token rejection and actor audits. Delivery checks cover immutable snapshots, ordering, disabled mode, retries, exhausted-failure administration, lease expiry and restart recovery, stale-worker rejection, conflicts and lost-response readback. scripts/worker.py --once reported DISABLED on the actual unconfigured runtime.
 
 UI adaptation: RetailPulse source and saved screenshots inspected; desktop 1440px, mobile 390px and light/dark layouts verified in browser. Added API tests for scope-aware overview filters/counts, empty states and asset routes. Existing API suite and embedded PostgreSQL checks remain passing; see current command output. No populated-record browser E2E or live cloud acceptance claimed. Local service remains running on 127.0.0.1:8000.
+
+
+Google/transcription pass: 45 Python tests pass. New tests verify dedicated-sheet header conflicts, reserved-row replay after a lost response, human edit protection, multipart-sized/resumable media with partial progress and lost completion recovery, per-stage checkpoints during cloud retry, original evidence/review preservation, timestamped transcript persistence and outbox snapshots, rate-limit retries, uncertain-request holds, guarded administrator retries and direct channel-page routes. All provider behavior is mocked; no live API success is claimed. Node syntax checks and Python compilation pass. Current runtime worker diagnostics report DISABLED.
+
+
+Browser verification: all four dedicated intake pages displayed their channel-specific headings and fields; call-centre WAV control was present. Refreshing /intake/call-centre and unlocking restored that exact page and URL. Processing jobs displayed separate disabled delivery and transcription state. No console errors observed. No records or provider requests were created by these UI checks. Left Online reviews unlocked for user review.
