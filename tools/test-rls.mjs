@@ -31,5 +31,52 @@ assert.equal((await db.query('select * from audit_events')).rows.length,1);
 await assert.rejects(()=>db.exec(`update memberships set hr_access=true`),/permission denied/);
 await db.exec('reset role; set role anon');
 await assert.rejects(()=>db.query('select * from complaints'),/permission denied/);
+await db.exec('reset role');
+const workspace=readdirSync('supabase/migrations').find(n=>n.endsWith('_trugvox_workspace_realtime.sql'));
+await db.exec(readFileSync('supabase/migrations/'+workspace,'utf8'));
+assert.equal((await db.query("select tablename from pg_publication_tables where pubname='supabase_realtime'")).rows[0].tablename,'workspace_signals');
+assert.equal((await db.query('select count(*)::int as n from stores')).rows[0].n,3);
+const hr='30000000-0000-0000-0000-000000000003';
+const incident='40000000-0000-0000-0000-000000000001';
+await db.exec(`
+insert into profiles values('${user}','Reviewer',now());
+insert into departments values('${org}','HR','Human Resources');
+insert into model_versions(organization_id,id,manifest) values('${org}','test-only','{}');
+insert into predictions(id,organization_id,complaint_id,model_version,issue_type_id,severity,actionable) values
+('50000000-0000-0000-0000-000000000001','${org}','${id}','test-only','fixture','low',true),
+('50000000-0000-0000-0000-000000000002','${org}','${hr}','test-only','fixture','low',true);
+insert into incidents(id,organization_id,complaint_id,title,department,sensitive_hr,state)
+ values('${incident}','${org}','${id}','Restricted incident','HR',true,'DETECTED');
+insert into evidence_references(id,complaint_id,incident_id,kind,reference)
+ values('60000000-0000-0000-0000-000000000001','${id}','${incident}','text_span','{"start":0,"end":1}');
+insert into regional_reports(id,organization_id,region,period_start,period_end,format)
+ values('70000000-0000-0000-0000-000000000001','${org}','West','2026-12-01','2026-12-07','pdf');
+set role authenticated; set request.jwt.claim.sub='${user}';
+`);
+assert.equal((await db.query('select code from stores')).rows.map(r=>r.code).join(), 'S1');
+assert.equal((await db.query('select code from regions')).rows.map(r=>r.code).join(), 'West');
+assert.equal((await db.query('select display_name from profiles')).rows[0].display_name,'Reviewer');
+assert.equal((await db.query('select issue_type_id from predictions')).rows.length,1);
+for (const table of ['incidents','evidence_references','departments','regional_reports']) {
+  assert.equal((await db.query('select * from '+table)).rows.length,0,table);
+}
+await db.query('select trugvox_sync_complaint($1,2,$2)',[id,{...doc,event_id:'test-event',local_version:1}]);
+assert.equal((await db.query('select id from sync_events')).rows[0].id,'test-event');
+assert.equal((await db.query('select trugvox_review_complaint($1,3,$2) as version',[id,{department:'Digital'}])).rows[0].version,4);
+await assert.rejects(()=>db.query('select trugvox_review_complaint($1,3,$2)',[id,{department:'Digital'}]),/Review revision conflict/);
+assert.equal((await db.query('select complaint_version from human_reviews')).rows[0].complaint_version,4);
+await assert.rejects(()=>db.query("update complaints set human_review='{\"department\":\"HR\"}' where id=$1",[id]),/row-level security|check constraint/);
+assert.deepEqual((await db.query('select resource from workspace_signals order by id')).rows.map(r=>r.resource),
+ ['predictions','complaints','complaints']);
+await assert.rejects(()=>db.query('delete from workspace_signals'),/permission denied/);
+await assert.rejects(()=>db.query('delete from human_reviews'),/permission denied/);
+await assert.rejects(()=>db.query("insert into audit_events(complaint_id,actor,version,event) values($1,$2,4,'forged')",[id,user]),/permission denied/);
+const fresh='30000000-0000-0000-0000-000000000005';
+assert.equal((await db.query("select trugvox_sync_complaint($1,0,$2)->>'version' as version",
+  [fresh,{...doc,event_id:'fresh-event',local_version:1}])).rows[0].version,'1');
+await assert.rejects(()=>db.query('select trugvox_sync_complaint($1,0,$2)',
+  ['30000000-0000-0000-0000-000000000006',{...doc,store_id:'missing'}]),/row-level security|foreign key/);
+await db.exec('reset role; set role anon');
+await assert.rejects(()=>db.query('select * from workspace_signals'),/permission denied/);
 await db.close();
-console.log('PASS: migration executes; store/org/HR isolation, no privilege escalation, CAS conflicts and anonymous denial verified in PGlite. Hosted Supabase validation remains pending.');
+console.log('PASS: foundation and workspace migrations, directory backfill, scoped evidence and reviews, CAS, and Realtime publication verified in PGlite.');

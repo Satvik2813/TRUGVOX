@@ -305,6 +305,8 @@ def create_app(data_dir=None, token=None):
     transcription=configured_transcription(data / 'trugvox.db')
     app.state.delivery_worker = worker
     app.state.transcription_worker=transcription
+    from backend.realtime import register_realtime
+    realtime = register_realtime(app, worker, auth)
 
     @asynccontextmanager
     async def delivery_lifespan(app):
@@ -322,10 +324,14 @@ def create_app(data_dir=None, token=None):
                 except TimeoutError:
                     pass
         task = asyncio.create_task(loop()) if worker.enabled or transcription.enabled else None
+        realtime_task = asyncio.create_task(realtime.run()) if realtime.cloud else None
         try:
             yield
         finally:
             stop.set()
+            if realtime_task:
+                realtime_task.cancel()
+                await asyncio.gather(realtime_task, return_exceptions=True)
             if task:
                 await task
             if hasattr(worker, 'client'):

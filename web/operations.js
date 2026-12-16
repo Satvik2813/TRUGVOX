@@ -87,4 +87,43 @@ async function reviewDeliveryConflict(id) {
   panel.append(box);
   note.focus();
 }
+
+const cloudActivity = el('section');
+cloudActivity.hidden = true;
+cloudActivity.setAttribute('aria-label', 'Cloud activity');
+function mountCloudActivity() {
+  const workspace = $('workspace');
+  if (workspace && !cloudActivity.isConnected) workspace.append(cloudActivity);
+}
+async function updateCloudActivity() {
+  if (!token || $('workspace').hidden) {
+    cloudActivity.replaceChildren();
+    cloudActivity.hidden = true;
+    return;
+  }
+  const activeToken = token;
+  try {
+    const state = await (await api('cloud/activity')).json();
+    if (activeToken !== token) return;
+    mountCloudActivity();
+    cloudActivity.replaceChildren(el('h2', 'Cloud activity'));
+    const status = {offline: 'Cloud Realtime is off', connecting: 'Connecting to Supabase',
+                    connected: 'Connected to Supabase', reconnecting: 'Reconnecting to Supabase'};
+    cloudActivity.append(el('p', status[state.status] || 'Cloud status unavailable'));
+    if (state.activity.length) {
+      const rows = state.activity.map(item => [
+        item.resource.replaceAll('_', ' '), new Date(item.created_at).toLocaleString()
+      ]);
+      cloudActivity.append(table(['Activity', 'Received'], rows));
+    } else if (state.status === 'connected') {
+      cloudActivity.append(el('p', 'No recent cloud activity in your scope.'));
+    }
+    cloudActivity.hidden = false;
+  } catch {
+    if (activeToken !== token) return;
+    cloudActivity.replaceChildren();
+    cloudActivity.hidden = true;
+  }
+}
+setInterval(updateCloudActivity, 5000);
 const previousSettings=settings;settings=()=>{previousSettings();for(let p of panel.querySelectorAll('p')){if(p.textContent.startsWith('Local single-operator'))p.textContent='Local administrator, reviewer and viewer roles are enforced by the backend. Data is limited by configured store/region scopes and explicit HR access. Tokens stay in memory and may be revoked by the OS-authorized account manager.';if(p.textContent.startsWith('Google Drive/Sheets'))p.textContent='Supabase delivery is connected to the durable outbox worker and remains disabled without explicit configuration. Google transports and Groq transcription are prepared but not connected to this worker.'}panel.append(el('h3','Your access'),el('p',localIdentity?`${localIdentity.id} · ${localIdentity.role}. Account provisioning and revocation use scripts/users.py with protected local database access.`:'Re-unlock the workspace to load your access scope.'))};

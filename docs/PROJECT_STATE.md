@@ -37,7 +37,13 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and data model acceptance. Normalized cloud writes for incidents, predictions and reports from their local workflows. AI training and inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+
+## Supabase workspace model and Realtime
+
+- The second migration extends the complaint sync schema with profiles, region and store directories, departments, model versions, predictions, incidents and their histories, evidence references, reviews, processing jobs, sync records, and reports. It backfills existing complaint locations and adds scoped RLS and a version-checked review RPC.
+- Supabase Realtime publishes an activity table containing scope and resource metadata. An opt-in server connection subscribes, checks heartbeats, reconnects, and retrieves recent activity through RLS. The dashboard displays this activity in a separate panel.
+- Both migrations ran in embedded PostgreSQL. Realtime was exercised against a loopback WebSocket server with mocked PostgREST. Docker Desktop's engine was unavailable for the full local Supabase stack. See [Supabase workspace and Realtime](SUPABASE_WORKSPACE.md).
 
 ## Conflict reconciliation and session refresh
 

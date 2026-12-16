@@ -1,1 +1,1 @@
-PASS: migration executes; store/org/HR isolation, no privilege escalation, CAS conflicts and anonymous denial verified in PGlite. Hosted Supabase validation remains pending.
+PASS: foundation and workspace migrations, directory backfill, scoped evidence and reviews, CAS, and Realtime publication verified in PGlite.
