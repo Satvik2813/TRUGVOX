@@ -1,5 +1,7 @@
 import hashlib
 import socket
+import io
+import wave
 from fastapi.testclient import TestClient
 from backend.app import create_app
 
@@ -45,7 +47,11 @@ def test_review_conflict_and_audit(tmp_path):
 def test_audio_preserved(tmp_path):
     c = client(tmp_path)
     cid = submit(c).json()['id']
-    blob = b'RIFF' + (36).to_bytes(4, 'little') + b'WAVEfmt ' + b'\x00' * 28
+    stream = io.BytesIO()
+    with wave.open(stream, 'wb') as w:
+        w.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        w.writeframes(b'\x00\x00' * 160)
+    blob = stream.getvalue()
     r = c.post(f'/api/v1/complaints/{cid}/audio', files={'file': ('test.wav', blob, 'audio/wav')}, headers=AUTH)
     assert r.status_code == 200
     assert r.json()['sha256'] == hashlib.sha256(blob).hexdigest()

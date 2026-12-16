@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+import wave
 from collections import defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
@@ -181,10 +182,16 @@ def create_app(data_dir=None, token=None):
         blob = await file.read(25 * 1024 * 1024 + 1)
         if len(blob) > 25 * 1024 * 1024:
             raise HTTPException(413, 'Audio limit is 25 MiB')
-        # Validate bytes rather than trusting filenames or client MIME types.
-        wav = blob[:4] == b'RIFF' and blob[8:12] == b'WAVE'
-        if not wav:
-            raise HTTPException(415, 'Initial intake supports WAV audio only')
+        try:
+            with wave.open(io.BytesIO(blob)) as recording:
+                if not 1 <= recording.getnchannels() <= 8 or not 8000 <= recording.getframerate() <= 192000:
+                    raise ValueError('Unsupported WAV parameters')
+                expected = recording.getnframes() * recording.getnchannels() * recording.getsampwidth()
+                frames = recording.readframes(recording.getnframes())
+                if not expected or len(frames) != expected:
+                    raise ValueError('Truncated or empty WAV')
+        except (wave.Error, EOFError, ValueError):
+            raise HTTPException(415, 'Upload a complete uncompressed PCM WAV recording') from None
         path = data / 'media' / (str(uuid.uuid4()) + '.wav')
         path.write_bytes(blob)
         checksum = hashlib.sha256(blob).hexdigest()
@@ -226,6 +233,8 @@ def create_app(data_dir=None, token=None):
 
     from backend.operations import register
     register(app, db, auth, event, public, data, Intake, submit)
+    from backend.exports import register_exports
+    register_exports(app, db, auth)
     return app
 
 app = create_app()

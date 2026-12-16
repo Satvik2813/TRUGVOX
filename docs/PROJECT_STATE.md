@@ -37,6 +37,15 @@
 
 ## Pending implementation
 
-Cloud provider delivery/conflict worker; Google transports; transcription worker; Supabase migrations/RLS/Realtime; scoped RBAC; AI training/inference; detector; taxonomy editing; official weekly issue briefs; XLSX and standalone PDF export; PII redaction; remaining frontend views; competition package. Some await external assets; migrations, adapters and additional local hardening can still be developed independently. These are not claimed complete.
+Cloud provider delivery/conflict worker and OAuth refresh; resumable Drive uploads; transcription worker; full Supabase data model/Realtime and deployed Auth/RLS validation; local scoped RBAC; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
+
+## Implemented in the third development pass
+
+- Real XLSX and standalone PDF export endpoints and dashboard download controls. XLSX stores strings as text (no formulas); both exports default to pattern-redacted copies. Originals remain intact. PDF embeds Vera and rejects unsupported glyphs rather than silently losing them; XLSX preserves Unicode.
+- Conservative email/Indian mobile/formatted Aadhaar redaction preview, with explicit limitations. This is not complete PII detection.
+- WAV parser validation checks channels/rate and complete nonempty PCM frames; rejects truncated recordings.
+- Disabled-by-default HTTP adapters for Google Sheets RAW append/replay lookup, Drive multipart upload/replay lookup, Groq original-language transcription, and Supabase compare-and-swap RPC. All verified using mocked HTTP; not wired to a live provider worker.
+- Supabase CLI-generated initial migration: organization memberships, scoped complaint RLS, HR access, immutable evidence, version conflict RPC and audit. Executed/tested in PGlite with auth stubs. Hosted Supabase and full stack validation remain pending; Docker daemon was unavailable. See CLOUD_CONTRACT.md.
+- Dashboard remains running on 127.0.0.1:8000. Browser verified unlocked view, export controls and updated settings; both export requests returned HTTP 200. No real provider API calls or cloud writes.
 
 Qwen/Qwen3.8-27B has a public model page located by search. License, architecture, exact revision, integrity and hardware suitability are not yet audited. No weights downloaded and no alternative silently selected.
