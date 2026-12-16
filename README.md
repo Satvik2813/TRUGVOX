@@ -21,3 +21,6 @@ AI predictions are unavailable until verified artifacts and official taxonomy ar
 ```
 
 See [project state](docs/PROJECT_STATE.md), [acceptance report](docs/ACCEPTANCE_REPORT.md), and [architecture](docs/ARCHITECTURE.md). No public deployment or remote push has been performed.
+
+
+The current frontend adapts the owner's RetailPulse sidebar/dashboard patterns to TRUGVOX. See [UI reference analysis](docs/UI_REFERENCE_ANALYSIS.md). Local roles and Supabase outbox delivery configuration are described in [delivery and access](docs/DELIVERY_AND_ACCESS.md). The delivery worker defaults to disabled and requires explicit online configuration; prepared Google/Groq transports are not yet connected to it.

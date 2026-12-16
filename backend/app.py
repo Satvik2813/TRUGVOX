@@ -154,6 +154,14 @@ def create_app(data_dir=None, token=None):
     def operations_script():
         return FileResponse(ROOT / 'web' / 'operations.js', media_type='text/javascript')
 
+    @app.get('/shell.css')
+    def shell_style():
+        return FileResponse(ROOT / 'web' / 'shell.css', media_type='text/css')
+
+    @app.get('/shell.js')
+    def shell_script():
+        return FileResponse(ROOT / 'web' / 'shell.js', media_type='text/javascript')
+
     @app.get('/api/v1/health')
     def health():
         return {'status': 'ok', 'mode': 'offline', 'inference': 'UNAVAILABLE',
@@ -274,6 +282,8 @@ def create_app(data_dir=None, token=None):
     register(app, db, auth, event, public, data, Intake, submit)
     from backend.exports import register_exports
     register_exports(app, db, auth)
+    from backend.overview import register_overview
+    register_overview(app, db, auth)
     from backend.delivery import configured_worker
     worker = configured_worker(data / 'trugvox.db')
     app.state.delivery_worker = worker

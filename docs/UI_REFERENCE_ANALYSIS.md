@@ -1,0 +1,13 @@
+# RetailPulse frontend adaptation
+
+Source inspected at owner-provided repository https://github.com/Satvik2813/RetailPulse-AI-Engine, main commit dfa26db9034bff8ae651630e87136f23fc59f391. Read-only reference clone: C:/Users/satvi/.codex/references/RetailPulse-AI-Engine. No changes were made to that repository.
+
+Inspected apps/web/components/shell.tsx, dashboard.tsx, app/globals.css and saved desktop/mobile/light screenshots, including docs/screenshots/body-hosted-final/dashboard.png and dashboard-mobile.png. The frontend uses Next.js/TypeScript with Lucide icons and Recharts. Its strongest patterns are the fixed 234px sidebar, workspace breadcrumb, provenance/model-readiness strips, quiet charcoal/blue palette, four-card overview, large activity panel, review callout, dense investigations table and channel/transparency panels. Its mobile layout becomes an icon rail with two-column metric cards and stacked panels. Light mode retains the same information hierarchy.
+
+Applied those patterns to TRUGVOX in web/shell.css and shell.js, retaining its current FastAPI-served offline frontend and functioning API contracts. Original TRUGVOX branding and truthful capability labels remain. No reference dataset, synthetic screenshot metric, model output or credential was imported. Reference-only features without working TRUGVOX implementations were not added as inactive navigation links.
+
+The new overview endpoint derives filtered metrics, receipt-date activity, investigations and channels from scoped local records. Region/store choices are restricted by the same local permissions as exports and review. Empty states remain empty; no artificial chart activity is generated. High/critical counts represent human-reviewed records, not a claimed automated safety detector. The live feed explicitly covers all authorized stores independently of overview filters.
+
+New feedback is a separate view, with explicit HR confidentiality selection and read-only role enforcement. Review, incident, analytics, reports, imports, processing/delivery, settings, export, and original-evidence interactions remain connected to the existing local backend. Themes persist locally; no CDN, remote fonts or new browser runtime is required.
+
+Verified desktop 1440px, mobile 390px and default panel widths in the browser; dark/light themes; overview/intake navigation; role badge; API-driven empty states; no page-wide mobile overflow. Browser size and original dark theme restored afterward. Local dashboard remains running for user review. Automated tests cover new overview filters, authorization, aggregate correctness and static asset routes; actual results are in test-output.txt. Full browser regression with populated records remains pending; API tests use isolated data.

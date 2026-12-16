@@ -57,3 +57,12 @@ Cloud conflict reconciliation and OAuth/session refresh; Google pipeline deliver
 - Dashboard remains running on 127.0.0.1:8000. Browser verified unlocked view, export controls and updated settings; both export requests returned HTTP 200. No real provider API calls or cloud writes.
 
 Qwen/Qwen3.8-27B has a public model page located by search. License, architecture, exact revision, integrity and hardware suitability are not yet audited. No weights downloaded and no alternative silently selected.
+
+
+## RetailPulse UI/UX adaptation
+
+- Inspected the owner-provided RetailPulse-AI-Engine frontend and screenshots at dfa26db9034bff8ae651630e87136f23fc59f391; reference repository unchanged.
+- Applied fixed sidebar, breadcrumb/status strips, charcoal/blue theme, compact metrics, signal activity, investigations, channel coverage, transparency panels and responsive icon rail.
+- Added scope-aware overview filters and actual-data aggregation; separated intake into New feedback with explicit HR confidentiality selector.
+- Preserved local review, incidents, imports, reports, roles, delivery visibility and exports. Themes work without external assets.
+- Desktop/mobile and dark/light views checked in the browser. Reference findings and implementation mapping: UI_REFERENCE_ANALYSIS.md. No imported demo counts or model outputs.
