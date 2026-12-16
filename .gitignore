@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.test-tmp/
+.test-tmp-*/
+.env
+*.db*
+data/
+models/
+*.wav
+*.mp3
+*.pkl
+*.joblib
+*.safetensors
