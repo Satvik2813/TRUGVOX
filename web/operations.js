@@ -49,6 +49,42 @@ const basicSettings=settings;settings=()=>{basicSettings();panel.append(el('h3',
 let localIdentity=null;
 async function refreshIdentity(){localIdentity=await(await api('me')).json();let label=$('access-label');if(!label){label=el('p');label.id='access-label';$('metrics').before(label)}label.textContent=`Signed in as ${localIdentity.id} · ${localIdentity.role} · Regions: ${localIdentity.regions.join(', ')||'all'} · Stores: ${localIdentity.stores.join(', ')||'all'} · HR: ${localIdentity.hr_access?'authorized':'restricted'}`;let readonly=localIdentity.role==='viewer';for(let form of [$('intake'),$('review')])for(let control of form.querySelectorAll('input,textarea,select,button'))control.disabled=readonly;$('upload').disabled=readonly;incidentButton.disabled=readonly;for(let form of [$('review'),$('intake')]){let dept=form.elements.department;if(dept)for(let option of dept.options)option.disabled=option.value==='HR'&&!localIdentity.hr_access}}
 const baseUnlock=$('connect').onclick;$('connect').onclick=async()=>{await baseUnlock();if(!$('workspace').hidden)try{await refreshIdentity()}catch(e){tell(e.message)}};
-const legacyProcessing=processing;processing=async()=>{await legacyProcessing();let delivery=await(await api('delivery')).json();panel.append(el('h3','Delivery worker'),el('p',delivery.reason),table(['Version','State','Attempts','Next retry',''],delivery.events.map(r=>[r.version,r.status,r.attempts,r.status==='PENDING'&&r.next_attempt?new Date(r.next_attempt*1000).toLocaleString():'—',r.status==='FAILED'&&localIdentity?.role==='admin'?action('Retry failed delivery',()=>retryEvent(r.id)):el('span',r.status==='CONFLICT'?'Held for reconciliation':'')])))};
+const legacyProcessing=processing;processing=async()=>{await legacyProcessing();let delivery=await(await api('delivery')).json();panel.append(el('h3','Delivery worker'),el('p',delivery.reason),table(['Version','State','Attempts','Next retry',''],delivery.events.map(r=>[r.version,r.status,r.attempts,r.status==='PENDING'&&r.next_attempt?new Date(r.next_attempt*1000).toLocaleString():'—',r.status==='FAILED'&&localIdentity?.role==='admin'?action('Retry failed delivery',()=>retryEvent(r.id)):r.status==='CONFLICT'&&localIdentity?.role==='admin'?action('Review conflict',()=>reviewDeliveryConflict(r.id)):el('span',r.status==='CONFLICT'?'Held for reconciliation':'')])))};
 async function retryEvent(id){let note=el('textarea');note.setAttribute('aria-label','Retry justification');note.placeholder='Required retry justification';let box=el('div');box.append(note,action('Confirm retry',async()=>{if(!note.value.trim())throw Error('Add a retry justification');await api('delivery/'+id+'/retry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:note.value})});tell('Retry queued; delivery runs only when online sync is configured');await show('Processing jobs')}));panel.append(box);note.focus()}
+async function reviewDeliveryConflict(id) {
+  const path = 'delivery/' + id + '/conflict';
+  const conflict = await (await api(path)).json();
+  const previous = panel.querySelector('.delivery-conflict');
+  if (previous) previous.remove();
+  const box = el('section');
+  box.className = 'delivery-conflict';
+  box.append(el('h3', 'Delivery conflict'));
+  const note = el('textarea');
+  note.setAttribute('aria-label', 'Resolution justification');
+  note.placeholder = 'Explain the resolution';
+  async function resolve(decision) {
+    if (!note.value.trim()) throw Error('Add a resolution justification');
+    const result = await (await api(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action: decision, note: note.value, decision_id: conflict.decision_id,
+                            local_head: conflict.local_head, remote_version: conflict.remote?.version})
+    })).json();
+    tell(result.status === 'SUPERSEDED' ? 'Cloud version kept. Local evidence is available.' : 'Delivery queued for retry.');
+    await show('Processing jobs');
+  }
+  if (conflict.kind === 'supabase_version') {
+    const local = el('details');
+    local.append(el('summary', 'Queued local version ' + conflict.local_version), el('pre', JSON.stringify(conflict.local, null, 2)));
+    const remote = el('details');
+    remote.append(el('summary', 'Current cloud version ' + conflict.remote.version), el('pre', JSON.stringify(conflict.remote, null, 2)));
+    box.append(local, remote, el('p', 'Keeping the cloud version retires the queued versions through local version ' + conflict.local_head + '. Local evidence stays available.'), note,
+               action('Keep cloud version', () => resolve('keep_cloud')));
+    if (conflict.can_retry_local) box.append(action('Retry against reviewed cloud version', () => resolve('retry_local')));
+  } else {
+    box.append(el('p', 'Check and correct the provider destination or record before retrying. Delivery checks for conflicts again.'), note,
+               action('Retry after provider repair', () => resolve('retry_provider')));
+  }
+  panel.append(box);
+  note.focus();
+}
 const previousSettings=settings;settings=()=>{previousSettings();for(let p of panel.querySelectorAll('p')){if(p.textContent.startsWith('Local single-operator'))p.textContent='Local administrator, reviewer and viewer roles are enforced by the backend. Data is limited by configured store/region scopes and explicit HR access. Tokens stay in memory and may be revoked by the OS-authorized account manager.';if(p.textContent.startsWith('Google Drive/Sheets'))p.textContent='Supabase delivery is connected to the durable outbox worker and remains disabled without explicit configuration. Google transports and Groq transcription are prepared but not connected to this worker.'}panel.append(el('h3','Your access'),el('p',localIdentity?`${localIdentity.id} · ${localIdentity.role}. Account provisioning and revocation use scripts/users.py with protected local database access.`:'Re-unlock the workspace to load your access scope.'))};

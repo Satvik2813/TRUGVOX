@@ -8,16 +8,25 @@ class OfflineError(RuntimeError): pass
 class ProviderError(RuntimeError): pass
 class AmbiguousProviderError(ProviderError): pass
 class ConflictError(RuntimeError): pass
+class CloudVersionConflict(ConflictError): pass
 
 class OnlineAdapter:
     def __init__(self, client: httpx.Client, *, enabled=False):
         self.client, self.enabled = client, enabled
+        self.session = None
 
     def request(self, method, url, *, accepted_statuses=(), **kwargs):
         if not self.enabled:
             raise OfflineError('Online integration is disabled')
         try:
+            if self.session:
+                token = self.session.token()
+                kwargs['headers'] = {**kwargs.get('headers', {}), 'Authorization': 'Bearer ' + token}
+                kwargs['follow_redirects'] = False
             r = self.client.request(method, url, **kwargs)
+            if self.session and r.status_code == 401:
+                kwargs['headers']['Authorization'] = 'Bearer ' + self.session.token(rejected=token)
+                r = self.client.request(method, url, **kwargs)
         except httpx.HTTPError:
             raise AmbiguousProviderError('Provider connection outcome is unknown') from None
         if r.status_code in accepted_statuses:
@@ -103,5 +112,7 @@ class SupabaseAdapter(OnlineAdapter):
 
     def get_complaint(self, complaint_id):
         rows = self.request('GET', self.url + '/rest/v1/complaints', headers=self.headers,
-                            params={'id': 'eq.' + complaint_id, 'select': 'id,version,payload', 'limit': '1'}).json()
+                            params={'id': 'eq.' + complaint_id,
+                                    'select': 'id,version,payload,human_review,store_id,region,organization_id,original_text,sensitive_hr',
+                                    'limit': '1'}).json()
         return rows[0] if rows else None

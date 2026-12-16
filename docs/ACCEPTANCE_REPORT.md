@@ -1,5 +1,7 @@
 # Acceptance report — 2026-12-16
 
+Latest reconciliation and session refresh check passed 50 tests with one existing dependency warning. The suite exercised stale local and remote versions, compare-and-swap after concurrent cloud edits, cloud review preservation, HR visibility, provider repair, OAuth refresh after a 401, proactive expiry refresh and rotating Supabase refresh tokens across restart. Provider calls were mocked. The restarted local server returned a healthy response and served the updated dashboard script.
+
 Full product acceptance: NOT PASSED. Local operations, exports, privacy and mocked adapters verified with the automated Python suite; initial cloud migration tested separately in embedded PostgreSQL.
 
 Commands:

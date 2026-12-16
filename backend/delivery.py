@@ -5,7 +5,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from backend.transports import ConflictError, OfflineError
+from backend.transports import CloudVersionConflict, ConflictError
 
 class DeliveryWorker:
     def __init__(self, path, handler=None, *, enabled=False):
@@ -81,7 +81,7 @@ class DeliveryWorker:
             c.execute('BEGIN IMMEDIATE')
             r = c.execute("UPDATE outbox SET status=?,receipt=?,error=?,next_attempt=?,lease_until=0 WHERE id=? AND status='RUNNING' AND lease_token=? AND lease_until>?",
                           (state, json.dumps(receipt) if receipt else None,
-                           None if state == 'DONE' else 'Remote version conflict; review required' if state == 'CONFLICT' else 'Delivery failed; retry scheduled' if state == 'PENDING' else 'Delivery retry limit reached',
+                           None if state == 'DONE' else 'Delivery conflict; review required' if state == 'CONFLICT' else 'Delivery failed; retry scheduled' if state == 'PENDING' else 'Delivery retry limit reached',
                            now + delay, job['id'], job['lease_token'], now))
             if not r.rowcount:
                 raise ValueError('Delivery lease expired or was reclaimed')
@@ -103,8 +103,10 @@ class DeliveryWorker:
             receipt = self.handler(job['id'], json.loads(job['snapshot']), job['expected_remote_version'])
             if not isinstance(receipt, dict) or not isinstance(receipt.get('version'), int) or receipt['version'] <= job['expected_remote_version']:
                 raise ValueError('Invalid delivery receipt')
-        except ConflictError:
-            state, receipt = 'CONFLICT', None
+        except ConflictError as exc:
+            state = 'CONFLICT'
+            receipt = {'kind': 'supabase_version' if isinstance(exc, CloudVersionConflict) else 'provider',
+                       'decision_id': uuid.uuid4().hex}
         except Exception:
             # No provider body, credential or complaint content enters error diagnostics.
             state, receipt = ('FAILED' if job['attempts'] >= 8 else 'PENDING'), None
@@ -117,24 +119,41 @@ def configured_worker(path):
     import os
     import httpx
     from backend.transports import SupabaseAdapter
+    from backend.provider_session import ProviderSession
+    from pathlib import Path
     if os.environ.get('TRUGVOX_SYNC_ENABLED') != '1':
         return DeliveryWorker(path)
-    names = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_USER_TOKEN', 'TRUGVOX_ORGANIZATION_ID']
+    names = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'TRUGVOX_ORGANIZATION_ID']
+    session_file = Path(path).with_name('provider-sessions.db')
+    supabase_refresh = os.environ.get('SUPABASE_REFRESH_TOKEN')
+    supabase_access = os.environ.get('SUPABASE_USER_TOKEN', '')
     client = httpx.Client(timeout=30, follow_redirects=False)
     handler=None
-    if all(os.environ.get(name) for name in names):
+    if all(os.environ.get(name) for name in names) and (supabase_access or supabase_refresh):
         try:
             uuid.UUID(os.environ['TRUGVOX_ORGANIZATION_ID'])
-            adapter=SupabaseAdapter(client,os.environ['SUPABASE_URL'],os.environ['SUPABASE_ANON_KEY'],os.environ['SUPABASE_USER_TOKEN'],enabled=True)
+            adapter=SupabaseAdapter(client,os.environ['SUPABASE_URL'],os.environ['SUPABASE_ANON_KEY'],supabase_access,enabled=True)
+            if supabase_refresh:
+                adapter.session = ProviderSession(session_file, client, adapter.url+'/auth/v1/token',
+                                                  supabase_refresh, supabase_access,
+                                                  headers={'apikey': os.environ['SUPABASE_ANON_KEY']})
             handler=SupabaseDelivery(adapter,os.environ['TRUGVOX_ORGANIZATION_ID'])
         except ValueError:pass
     if os.environ.get('TRUGVOX_GOOGLE_DELIVERY_ENABLED')=='1':
-        required=['GOOGLE_ACCESS_TOKEN','GOOGLE_DRIVE_FOLDER_ID','GOOGLE_SPREADSHEET_ID']
-        if not all(os.environ.get(name) for name in required):
+        required=['GOOGLE_DRIVE_FOLDER_ID','GOOGLE_SPREADSHEET_ID']
+        google_access = os.environ.get('GOOGLE_ACCESS_TOKEN', '')
+        google_refresh = os.environ.get('GOOGLE_REFRESH_TOKEN')
+        google_form = {k: os.environ.get('GOOGLE_'+k.upper()) for k in ('client_id','client_secret')}
+        can_refresh = google_refresh and all(google_form.values())
+        if not all(os.environ.get(name) for name in required) or not (google_access or can_refresh):
             client.close();return DeliveryWorker(path)
         from backend.google_delivery import GoogleDelivery,GooglePipeline
         from backend.transports import GoogleAdapter
-        google=GoogleDelivery(path,GoogleAdapter(client,os.environ['GOOGLE_ACCESS_TOKEN'],enabled=True),os.environ['GOOGLE_SPREADSHEET_ID'],os.environ['GOOGLE_DRIVE_FOLDER_ID'])
+        google_adapter = GoogleAdapter(client, google_access, enabled=True)
+        if can_refresh:
+            google_adapter.session = ProviderSession(session_file, client, 'https://oauth2.googleapis.com/token',
+                                                     google_refresh, google_access, form=google_form)
+        google=GoogleDelivery(path,google_adapter,os.environ['GOOGLE_SPREADSHEET_ID'],os.environ['GOOGLE_DRIVE_FOLDER_ID'])
         handler=GooglePipeline(google,handler)
     worker = DeliveryWorker(path,handler,enabled=handler is not None)
     worker.client = client
@@ -157,6 +176,6 @@ class SupabaseDelivery:
             # Recover a response lost after a successful RPC without overwriting another edit.
             remote = self.adapter.get_complaint(snapshot['id'])
             if not remote or remote.get('payload') != document:
-                raise
+                raise CloudVersionConflict('Cloud record differs from the queued event') from None
             result = remote
         return {'version': result['version'], 'event_id': event_id}

@@ -332,6 +332,8 @@ def create_app(data_dir=None, token=None):
                 worker.client.close()
             if hasattr(transcription,'client'):transcription.client.close()
     app.router.lifespan_context = delivery_lifespan
+    from backend.reconciliation import register_reconciliation
+    register_reconciliation(app, db, auth, event)
 
     @app.get('/api/v1/delivery', dependencies=[Depends(auth)])
     def delivery_status():

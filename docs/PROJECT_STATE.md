@@ -37,7 +37,13 @@
 
 ## Pending implementation
 
-Cloud conflict reconciliation and OAuth/session refresh; live Google/Groq permission and provider acceptance tests; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
+Live provider permissions, token refresh and reconciliation acceptance tests; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package.
+
+## Conflict reconciliation and session refresh
+
+- Scoped administrators can compare queued and remote versions, keep the cloud version, or retry against the reviewed revision. Cloud and local version changes invalidate stale decisions. Provider conflicts support an audited retry after repair.
+- Google OAuth and Supabase session refresh run through the existing delivery opt-in. Refreshed sessions and rotated refresh tokens survive restart in a separate private database. Credential values stay out of complaint backups, dashboard responses and worker diagnostics.
+- Setup and resolution behavior are documented in [Cloud sessions and conflicts](CLOUD_SESSIONS_AND_CONFLICTS.md). Hosted acceptance depends on authorized provider credentials.
 
 ## Implemented in the fourth development pass
 
