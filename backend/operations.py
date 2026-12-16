@@ -27,7 +27,7 @@ class IncidentUpdate(BaseModel):
     department: Literal['Store Ops', 'HR', 'Supply Chain', 'Merchandising', 'Digital']
     note: str = Field(min_length=1, max_length=5000)
 
-def register(app, db, auth, event, public, data, intake_model, submit):
+def register(app, db, auth, event, public, data, intake_model, submit, workspace_sync):
     with db() as c:
         c.executescript('''
         CREATE TABLE IF NOT EXISTS incidents(
@@ -54,6 +54,9 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             VALUES(NEW.id || '-transcription',NEW.id,'TRANSCRIPTION','BLOCKED','Online transcription not configured');
         END;
         ''')
+        c.execute('BEGIN IMMEDIATE')
+        for row in c.execute('SELECT id FROM incidents'):
+            workspace_sync.incident(c, row['id'])
 
     @app.get('/api/v1/search', dependencies=[Depends(auth)])
     def search(q: str = '', store: str = '', region: str = '', review: str = '', offset: int = 0, limit: int = 100):
@@ -137,6 +140,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             c.execute('INSERT INTO incident_events(incident_id,state,department,note,created) VALUES(?,?,?,?,?)',
                       (cid, 'DETECTED', body.department, body.note, now))
             event(c, body.complaint_id, 'INCIDENT_CREATED', {'incident_id': cid, 'note': body.note})
+            workspace_sync.incident(c, cid)
         return {'id': cid, 'state': 'DETECTED', 'version': 1}
 
     @app.get('/api/v1/incidents', dependencies=[Depends(auth)])
@@ -175,6 +179,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             c.execute('INSERT INTO incident_events(incident_id,state,department,note,created) VALUES(?,?,?,?,?)',
                       (iid, body.state, body.department, body.note, time.time()))
             event(c, row['complaint_id'], 'INCIDENT_UPDATED', {'incident_id': iid, **body.model_dump()})
+            workspace_sync.incident(c, iid)
         return incident(iid)
 
     @app.get('/api/v1/jobs', dependencies=[Depends(auth)])

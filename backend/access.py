@@ -42,7 +42,8 @@ def scope_connection(c):
     c.executescript('''
       CREATE TEMP VIEW visible_complaints AS SELECT * FROM main.complaints c
       WHERE scope_allows(c.payload,c.review)=1 AND (scope_hr()=1 OR NOT EXISTS(
-        SELECT 1 FROM main.incidents i WHERE i.complaint_id=c.id AND i.department='HR'));
+        SELECT 1 FROM main.incidents i WHERE i.complaint_id=c.id AND (i.department='HR' OR EXISTS (
+          SELECT 1 FROM main.incident_events e WHERE e.incident_id=i.id AND e.department='HR'))));
       CREATE TEMP VIEW visible_incidents AS SELECT * FROM main.incidents
         WHERE complaint_id IN (SELECT id FROM visible_complaints);
       CREATE TEMP VIEW visible_jobs AS SELECT rowid AS rowid,* FROM main.jobs

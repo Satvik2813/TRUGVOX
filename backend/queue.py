@@ -25,20 +25,33 @@ class DurableQueue:
         finally:
             c.close()
 
-    def put(self, key, payload):
+    def put(self, key, payload, connection=None):
+        if connection is None:
+            with self.connect() as c:
+                return self.put(key, payload, c)
         encoded = json.dumps(payload, sort_keys=True)
-        with self.connect() as c:
-            c.execute('INSERT OR IGNORE INTO delivery_jobs(id,key,payload) VALUES(?,?,?)', (str(uuid.uuid4()), key, encoded))
-            row = c.execute('SELECT * FROM delivery_jobs WHERE key=?', (key,)).fetchone()
-            if row['payload'] != encoded:
-                raise ValueError('Idempotency key payload conflict')
-            return row['id']
+        connection.execute('INSERT OR IGNORE INTO delivery_jobs(id,key,payload) VALUES(?,?,?)', (str(uuid.uuid4()), key, encoded))
+        row = connection.execute('SELECT * FROM delivery_jobs WHERE key=?', (key,)).fetchone()
+        if row['payload'] != encoded:
+            raise ValueError('Idempotency key payload conflict')
+        return row['id']
 
-    def claim(self, now=None, lease_seconds=60):
+    def claim(self, now=None, lease_seconds=60, *, workspace=False):
         now = time.time() if now is None else now
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            row = c.execute("SELECT * FROM delivery_jobs WHERE (state='PENDING' AND due<=?) OR (state='RUNNING' AND lease_until<=?) ORDER BY due,rowid LIMIT 1", (now, now)).fetchone()
+            filters = ""
+            if workspace:
+                filters = """AND json_extract(j.payload,'$.kind') IN ('incident','prediction','report')
+                  AND (json_extract(j.payload,'$.complaint_id') IS NULL OR EXISTS (
+                    SELECT 1 FROM cloud_receipts c WHERE c.complaint_id=json_extract(j.payload,'$.complaint_id')))
+                  AND NOT EXISTS (SELECT 1 FROM delivery_jobs older
+                    WHERE json_extract(older.payload,'$.kind')=json_extract(j.payload,'$.kind')
+                      AND json_extract(older.payload,'$.id')=json_extract(j.payload,'$.id')
+                      AND older.rowid<j.rowid AND older.state<>'DONE')"""
+            row = c.execute("""SELECT j.* FROM delivery_jobs j
+                WHERE ((j.state='PENDING' AND j.due<=?) OR (j.state='RUNNING' AND j.lease_until<=?))
+                """ + filters + " ORDER BY j.due,j.rowid LIMIT 1", (now, now)).fetchone()
             if not row:
                 return None
             token = str(uuid.uuid4())

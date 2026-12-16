@@ -1,0 +1,142 @@
+"""Durable Supabase writes for local workspace records."""
+import json
+import time
+import uuid
+from datetime import date, datetime, timezone
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from backend.access import principal, require_record
+from backend.intelligence import ModelUnavailable, Prediction
+from backend.queue import DurableQueue
+from backend.transports import ConflictError
+
+
+class WorkspaceSync:
+    def __init__(self, path, cloud=None):
+        self.queue = DurableQueue(path)
+        self.cloud = cloud
+        with self.queue.connect() as c:
+            c.executescript("""
+                CREATE TABLE IF NOT EXISTS local_predictions (
+                    id TEXT PRIMARY KEY, complaint_id TEXT NOT NULL REFERENCES complaints(id),
+                    result TEXT NOT NULL, created REAL NOT NULL, UNIQUE(complaint_id,result));
+                CREATE TABLE IF NOT EXISTS local_regional_reports (
+                    id TEXT PRIMARY KEY, region TEXT NOT NULL, period_start TEXT NOT NULL,
+                    period_end TEXT NOT NULL, sensitive_hr INTEGER NOT NULL, summary TEXT NOT NULL,
+                    created REAL NOT NULL);
+            """)
+
+    def incident(self, c, incident_id):
+        row = dict(c.execute('SELECT * FROM incidents WHERE id=?', (incident_id,)).fetchone())
+        key = f"incident:{incident_id}:{row['version']}"
+        if c.execute('SELECT 1 FROM delivery_jobs WHERE key=?', (key,)).fetchone():
+            return
+        history = [dict(event) for event in c.execute(
+            'SELECT * FROM incident_events WHERE incident_id=? ORDER BY id', (incident_id,))]
+        for entry in history:
+            entry['id'] = str(uuid.uuid5(uuid.UUID(incident_id), str(entry['id'])))
+            entry['created_at'] = datetime.fromtimestamp(entry.pop('created'), timezone.utc).isoformat()
+        row['sensitive_hr'] = any(e['department'] == 'HR' for e in history) or row['department'] == 'HR'
+        self.queue.put(key, {**row, 'kind': 'incident', 'history': history}, c)
+
+    def run_once(self):
+        if self.cloud is None:
+            return 'DISABLED'
+        job = self.queue.claim(lease_seconds=120, workspace=True)
+        if job is None:
+            return 'IDLE'
+        document = json.loads(job['payload'])
+        try:
+            result = self.cloud.adapter.write_workspace(job['id'], document['kind'],
+                {**document, 'organization_id': self.cloud.organization_id})
+            if not isinstance(result, dict) or result.get('event_id') != job['id']:
+                raise ValueError('Invalid workspace write receipt')
+        except ConflictError:
+            return self.queue.finish(job, conflict=True)
+        except Exception:
+            return self.queue.finish(job, error=True)
+        return self.queue.finish(job)
+
+
+class RegionalPublication(BaseModel):
+    region: str = Field(min_length=1, max_length=100)
+    period_start: date
+    period_end: date
+
+
+def register_publication(app, db, auth, sync, engine, taxonomy):
+    @app.post('/api/v1/complaints/{cid}/predict', dependencies=[Depends(auth)])
+    def predict(cid: str):
+        with db() as c:
+            require_record(c, cid)
+            original = json.loads(c.execute('SELECT payload FROM complaints WHERE id=?', (cid,)).fetchone()[0])['text']
+        if engine is None or not taxonomy:
+            raise HTTPException(503, 'Verified local checkpoint and official taxonomy required')
+        try:
+            prediction = Prediction.model_validate(engine.analyze(original)).validate_against(original, taxonomy)
+        except ModelUnavailable as exc:
+            raise HTTPException(503, 'Verified local model unavailable') from exc
+        except ValueError as exc:
+            raise HTTPException(422, 'Prediction failed taxonomy or evidence validation') from exc
+        encoded = json.dumps(prediction.model_dump(), sort_keys=True)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            require_record(c, cid)
+            existing = c.execute('SELECT id FROM local_predictions WHERE complaint_id=? AND result=?', (cid, encoded)).fetchone()
+            pid = existing[0] if existing else str(uuid.uuid4())
+            if not existing:
+                c.execute('INSERT INTO local_predictions VALUES(?,?,?,?)', (pid, cid, encoded, time.time()))
+                sync.queue.put('prediction:'+pid,
+                               {**prediction.model_dump(), 'kind':'prediction', 'id':pid, 'complaint_id':cid}, c)
+                c.execute("UPDATE jobs SET status='DONE',error=NULL WHERE complaint_id=? AND kind='ANALYSIS'", (cid,))
+        return {'id': pid, 'prediction': prediction}
+
+    @app.post('/api/v1/reports/regional/publications', dependencies=[Depends(auth)], status_code=201)
+    def publish_report(body: RegionalPublication):
+        user = principal.get()
+        if user.stores or (user.regions and body.region not in user.regions):
+            raise HTTPException(403, 'Publishing requires access to the full region')
+        if body.period_start > body.period_end or body.period_end == date.max:
+            raise HTTPException(422, 'Invalid reporting period')
+        first = datetime.fromisoformat(str(body.period_start)).replace(tzinfo=timezone.utc).timestamp()
+        last = datetime.fromisoformat(str(body.period_end)).replace(tzinfo=timezone.utc).timestamp()+86400
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            predicate = "json_extract(payload,'$.region')=? AND created>=? AND created<?"
+            args = (body.region, first, last)
+            total, reviewed = c.execute('SELECT count(*),count(review) FROM visible_complaints WHERE '+predicate, args).fetchone()
+            incidents = c.execute('SELECT count(*) FROM visible_incidents WHERE complaint_id IN (SELECT id FROM visible_complaints WHERE '+predicate+')', args).fetchone()[0]
+            summary = dict(total=total, reviewed=reviewed, incidents=incidents)
+            encoded = json.dumps(summary, sort_keys=True)
+            existing = c.execute("""SELECT id FROM local_regional_reports WHERE region=? AND period_start=?
+                AND period_end=? AND sensitive_hr=? AND summary=? LIMIT 1""",
+                (body.region, str(body.period_start), str(body.period_end), user.hr_access, encoded)).fetchone()
+            if existing:
+                return {'id':existing[0], 'summary':summary, 'sensitive_hr':user.hr_access}
+            rid = str(uuid.uuid4())
+            document = {**body.model_dump(mode='json'), 'kind':'report', 'id':rid,
+                        'sensitive_hr':user.hr_access, 'summary':summary}
+            c.execute('INSERT INTO local_regional_reports VALUES(?,?,?,?,?,?,?)',
+                      (rid, body.region, str(body.period_start), str(body.period_end), user.hr_access, encoded, time.time()))
+            sync.queue.put('report:'+rid, document, c)
+        return {'id':rid, 'summary':summary, 'sensitive_hr':user.hr_access}
+
+    @app.get('/api/v1/delivery/workspace', dependencies=[Depends(auth)])
+    def workspace_status():
+        user = principal.get()
+        with db() as c:
+            rows = c.execute("""SELECT j.id,j.state,j.attempts,j.error,json_extract(j.payload,'$.kind') kind
+                FROM delivery_jobs j
+                WHERE (json_extract(j.payload,'$.complaint_id') IN (SELECT id FROM visible_complaints)
+                  AND (json_extract(j.payload,'$.kind') <> 'incident'
+                    OR json_extract(j.payload,'$.id') IN (SELECT id FROM visible_incidents)))
+                OR (json_extract(j.payload,'$.kind')='report' AND ? AND
+                    json_extract(j.payload,'$.region') IN (
+                        SELECT region FROM local_regional_reports
+                        WHERE id=json_extract(j.payload,'$.id') AND (NOT sensitive_hr OR ?))
+                    AND (? OR json_extract(j.payload,'$.region') IN (SELECT value FROM json_each(?))))
+                ORDER BY j.rowid DESC LIMIT 100""",
+                (not user.stores, user.hr_access, not user.regions, json.dumps(user.regions))).fetchall()
+        return {'enabled':sync.cloud is not None,'events':[dict(row) for row in rows]}

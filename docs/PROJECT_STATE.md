@@ -37,7 +37,14 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and data model acceptance. Normalized cloud writes for incidents, predictions and reports from their local workflows. AI training and inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Administrator reconciliation for conflicting normalized incident writes. Model acquisition and training, automated inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+
+## Supabase writes from local workflows
+
+- Incident creation and updates queue versioned history in the local transaction. Startup queues snapshots of existing incidents. Incident and prediction delivery waits for the parent complaint's Supabase receipt.
+- A verified local engine and organizer taxonomy can be injected into the application to run the prediction endpoint. It checks evidence against original text before saving and queuing the result. The default runtime awaits verified model and taxonomy artifacts.
+- Regional Reports can queue a joint UTC-date summary for the entire authorized region. Only aggregate counts are delivered. Processing Jobs shows the three workspace record types and their delivery state.
+- The Supabase write RPC authorizes each event, checks versions and evidence, and commits a receipt with the write. Tests cover local persistence through mocked HTTP and run the actual migration and RPC in embedded PostgreSQL. [Workspace write setup](SUPABASE_WORKSPACE.md#local-workspace-writes).
 
 ## Supabase workspace model and Realtime
 

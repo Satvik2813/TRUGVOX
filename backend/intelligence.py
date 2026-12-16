@@ -19,7 +19,7 @@ class Prediction(BaseModel):
         if self.issue_type_id not in taxonomy:
             raise ValueError('Issue ID absent from official taxonomy')
         for span in self.evidence:
-            if span.end <= span.start or original[span.start:span.end] != span.quote:
+            if span.end <= span.start or span.end > len(original) or original[span.start:span.end] != span.quote:
                 raise ValueError('Evidence must exactly match original text offsets')
         return self
 

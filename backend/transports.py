@@ -116,3 +116,7 @@ class SupabaseAdapter(OnlineAdapter):
                                     'select': 'id,version,payload,human_review,store_id,region,organization_id,original_text,sensitive_hr',
                                     'limit': '1'}).json()
         return rows[0] if rows else None
+
+    def write_workspace(self, event_id, kind, document):
+        return self.request('POST', self.url + '/rest/v1/rpc/trugvox_write_workspace', headers=self.headers,
+                            json={'p_event': event_id, 'p_kind': kind, 'p_document': document}).json()

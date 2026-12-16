@@ -76,7 +76,42 @@ assert.equal((await db.query("select trugvox_sync_complaint($1,0,$2)->>'version'
   [fresh,{...doc,event_id:'fresh-event',local_version:1}])).rows[0].version,'1');
 await assert.rejects(()=>db.query('select trugvox_sync_complaint($1,0,$2)',
   ['30000000-0000-0000-0000-000000000006',{...doc,store_id:'missing'}]),/row-level security|foreign key/);
+await db.exec('reset role');
+const writesMigration=readdirSync('supabase/migrations').find(n=>n.endsWith('_trugvox_workspace_writes.sql'));
+await db.exec(readFileSync('supabase/migrations/'+writesMigration,'utf8'));
+const workspaceAdmin='10000000-0000-0000-0000-000000000002';
+await db.exec(`insert into auth.users values('${workspaceAdmin}');
+  insert into memberships values('20000000-0000-0000-0000-000000000002','${org}','${workspaceAdmin}','admin','West',null,false);
+  insert into departments values('${org}','Digital','Digital');
+  set role authenticated; set request.jwt.claim.sub='${user}';`);
+const uid = n => '88000000-0000-0000-0000-'+String(n).padStart(12,'0');
+const write = (event,kind,body) => db.query('select trugvox_write_workspace($1,$2,$3) as receipt',[uid(event),kind,body]);
+const item = (n,state) => ({id:uid(n),state,department:'Digital',note:'Fixture',created_at:'2026-12-16T00:00:00Z'});
+const issue = {id:uid(1),organization_id:org,complaint_id:id,title:'Fixture case',
+  department:'Digital',state:'DETECTED',version:1,history:[item(2,'DETECTED')]};
+assert.equal((await write(3,'incident',issue)).rows[0].receipt.event_id,uid(3));
+await write(3,'incident',issue);
+await assert.rejects(()=>write(3,'incident',{...issue,title:'Changed replay'}),/event identity conflict/);
+await assert.rejects(()=>write(4,'incident',{...issue,version:3,history:[...issue.history,item(5,'ASSIGNED'),item(6,'ACKNOWLEDGED')]}),/revision conflict/);
+await write(4,'incident',{...issue,version:2,state:'ASSIGNED',history:[...issue.history,item(5,'ASSIGNED')]});
+assert.equal((await db.query('select state from incidents where id=$1',[uid(1)])).rows[0].state,'ASSIGNED');
+assert.equal((await db.query('select * from incident_events where incident_id=$1',[uid(1)])).rows.length,2);
+const prediction={id:uid(7),organization_id:org,complaint_id:id,model_version:'test-only',
+  issue_type_id:'fixture',severity:'low',actionable:true,confidence:.8,evidence:[{start:0,end:3,quote:'vis'}]};
+await assert.rejects(()=>write(8,'prediction',{...prediction,evidence:[{start:0,end:3,quote:'no'}]}),/differs from original/);
+await write(8,'prediction',prediction);
+await write(8,'prediction',prediction);
+await assert.rejects(()=>write(9,'prediction',{...prediction,id:uid(9),complaint_id:hr}),/not authorized/);
+assert.equal((await db.query('select evidence from predictions where id=$1',[uid(7)])).rows[0].evidence[0].quote,'vis');
+const report={id:uid(10),organization_id:org,region:'West',period_start:'2026-12-01',
+  period_end:'2026-12-07',summary:{total:2,reviewed:1,incidents:1,text:'omit'}};
+await assert.rejects(()=>write(11,'report',report),/not authorized/);
+await db.exec(`set request.jwt.claim.sub='${workspaceAdmin}';`);
+await write(11,'report',report);
+assert.deepEqual((await db.query('select summary from regional_reports where id=$1',[uid(10)])).rows[0].summary,
+  {total:2,reviewed:1,incidents:1});
 await db.exec('reset role; set role anon');
 await assert.rejects(()=>db.query('select * from workspace_signals'),/permission denied/);
+await assert.rejects(()=>write(12,'report',report),/permission denied/);
 await db.close();
-console.log('PASS: foundation and workspace migrations, directory backfill, scoped evidence and reviews, CAS, and Realtime publication verified in PGlite.');
+console.log('PASS: all migrations, scoped writes, idempotency, version conflicts, exact prediction evidence and regional summary isolation verified in PGlite.');

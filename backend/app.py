@@ -39,7 +39,7 @@ class Review(BaseModel):
     actionable: bool
     department: Literal['Store Ops', 'HR', 'Supply Chain', 'Merchandising', 'Digital']
 
-def create_app(data_dir=None, token=None):
+def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=None):
     data = Path(data_dir or os.environ.get('TRUGVOX_DATA') or Path.home() / '.trugvox')
     data.mkdir(parents=True, exist_ok=True)
     (data / 'media').mkdir(exist_ok=True)
@@ -214,7 +214,10 @@ def create_app(data_dir=None, token=None):
             if not r:
                 raise HTTPException(404, 'Complaint not found')
             transcript=c.execute('SELECT result FROM transcripts WHERE complaint_id=?',(cid,)).fetchone()
+            prediction = c.execute('SELECT id,result FROM local_predictions WHERE complaint_id=? ORDER BY created DESC LIMIT 1',
+                                   (cid,)).fetchone()
             return {**public(r), 'transcript':json.loads(transcript[0]) if transcript else None,
+                    'prediction':{'id':prediction['id'], **json.loads(prediction['result'])} if prediction else None,
                     'history': [dict(x) for x in c.execute('SELECT * FROM audit WHERE complaint_id=? ORDER BY id', (cid,))]}
 
     @app.post('/api/v1/complaints/{cid}/review', dependencies=[Depends(auth)])
@@ -272,7 +275,9 @@ def create_app(data_dir=None, token=None):
         with db() as c:
             total = c.execute('SELECT count(*) FROM visible_complaints').fetchone()[0]
             reviewed = c.execute('SELECT count(*) FROM visible_complaints WHERE review IS NOT NULL').fetchone()[0]
-            return {'total': total, 'reviewed': reviewed, 'classified': 0, 'inference': 'UNAVAILABLE',
+            classified = c.execute('''SELECT count(DISTINCT p.complaint_id) FROM local_predictions p
+                JOIN visible_complaints c ON c.id=p.complaint_id''').fetchone()[0]
+            return {'total': total, 'reviewed': reviewed, 'classified': classified, 'inference': 'CONFIGURED' if intelligence_engine and taxonomy else 'UNAVAILABLE',
                     'pending_sync': c.execute("SELECT count(*) FROM visible_outbox WHERE status='PENDING'").fetchone()[0]}
 
     @app.get('/api/v1/sync', dependencies=[Depends(auth)])
@@ -293,18 +298,24 @@ def create_app(data_dir=None, token=None):
                 writer.writerow(["'" + v if v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values])
         return Response(stream.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename=trugvox-complaints.csv'})
 
+    from backend.delivery import SupabaseDelivery, configured_worker
+    worker = configured_worker(data / 'trugvox.db')
+    from backend.workspace_sync import WorkspaceSync, register_publication
+    handler = worker.handler
+    cloud = handler if isinstance(handler, SupabaseDelivery) else getattr(handler, 'cloud', None)
+    workspace_sync = WorkspaceSync(data / 'trugvox.db', cloud if worker.enabled else None)
     from backend.operations import register
-    register(app, db, auth, event, public, data, Intake, submit)
+    register(app, db, auth, event, public, data, Intake, submit, workspace_sync)
+    register_publication(app, db, auth, workspace_sync, intelligence_engine, taxonomy)
     from backend.exports import register_exports
     register_exports(app, db, auth)
     from backend.overview import register_overview
     register_overview(app, db, auth)
-    from backend.delivery import configured_worker
-    worker = configured_worker(data / 'trugvox.db')
     from backend.transcription import configured_transcription
     transcription=configured_transcription(data / 'trugvox.db')
     app.state.delivery_worker = worker
     app.state.transcription_worker=transcription
+    app.state.workspace_sync = workspace_sync
     from backend.realtime import register_realtime
     realtime = register_realtime(app, worker, auth)
 
@@ -313,7 +324,7 @@ def create_app(data_dir=None, token=None):
         stop = asyncio.Event()
         async def loop():
             while not stop.is_set():
-                for engine in (worker,transcription):
+                for engine in (worker,transcription,workspace_sync):
                     try:
                         await asyncio.to_thread(engine.run_once)
                     except Exception:
