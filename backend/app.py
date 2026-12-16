@@ -10,15 +10,17 @@ import sqlite3
 import time
 import uuid
 import wave
+import asyncio
 from collections import defaultdict, deque
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, Request
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, Field
+from backend.access import Principal, principal, scope_connection, require_intake, require_record, require_hr
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,6 +30,7 @@ class Intake(BaseModel):
     region: str = Field(min_length=1, max_length=100)
     channel: Literal['online', 'in_app', 'staff', 'call_centre']
     language: str | None = Field(default=None, max_length=100)
+    sensitive_hr: bool = False
 
 class Review(BaseModel):
     version: int = Field(ge=1)
@@ -53,6 +56,7 @@ def create_app(data_dir=None, token=None):
         conn = sqlite3.connect(data / 'trugvox.db', timeout=20)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys=ON')
+        scope_connection(conn)
         try:
             with conn:
                 yield conn
@@ -74,6 +78,9 @@ def create_app(data_dir=None, token=None):
           version INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
           attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0,
           error TEXT, UNIQUE(complaint_id,version));
+        CREATE TABLE IF NOT EXISTS local_users(
+          id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('admin','reviewer','viewer')),
+          regions TEXT NOT NULL, stores TEXT NOT NULL, hr_access INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         ''')
 
     app = FastAPI(title='TRUGVOX', version='0.1.0')
@@ -85,7 +92,25 @@ def create_app(data_dir=None, token=None):
         origin = request.headers.get('origin')
         if origin and origin not in ('http://127.0.0.1:8000', 'http://localhost:8000', 'http://testserver'):
             return Response('Cross-origin request denied', status_code=403)
-        response = await call_next(request)
+        context = None
+        if request.url.path.startswith('/api/v1/') and request.url.path != '/api/v1/health':
+            authorization = request.headers.get('authorization', '')
+            if hmac.compare_digest(authorization, 'Bearer ' + token):
+                user = Principal('local-admin', 'admin', hr_access=True)
+            else:
+                digest = hashlib.sha256(authorization.removeprefix('Bearer ').encode()).hexdigest()
+                with db() as c:
+                    row = c.execute('SELECT * FROM local_users WHERE token_hash=? AND active=1', (digest,)).fetchone()
+                user = Principal(row['id'], row['role'], tuple(json.loads(row['regions'])), tuple(json.loads(row['stores'])), bool(row['hr_access'])) if row and authorization.startswith('Bearer ') else None
+            context = principal.set(user)
+            if user and request.method not in ('GET', 'HEAD', 'OPTIONS') and user.role == 'viewer':
+                principal.reset(context)
+                return JSONResponse({'detail': 'Read-only role cannot change records'}, status_code=403)
+        try:
+            response = await call_next(request)
+        finally:
+            if context is not None:
+                principal.reset(context)
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'no-referrer'
@@ -94,7 +119,7 @@ def create_app(data_dir=None, token=None):
         return response
 
     def auth(authorization: str = Header(default='')):
-        if not hmac.compare_digest(authorization, 'Bearer ' + token):
+        if principal.get() is None:
             bucket = attempts['unauthorized']
             now = time.monotonic()
             while bucket and bucket[0] < now - 60:
@@ -104,7 +129,13 @@ def create_app(data_dir=None, token=None):
             bucket.append(now)
             raise HTTPException(401, 'Local operator token required')
 
+    @app.get('/api/v1/me', dependencies=[Depends(auth)])
+    def me():
+        p = principal.get()
+        return {'id': p.id, 'role': p.role, 'regions': p.regions, 'stores': p.stores, 'hr_access': p.hr_access}
+
     def event(c, cid, name, detail):
+        detail = {**detail, 'actor': principal.get().id if principal.get() else 'maintenance'}
         c.execute('INSERT INTO audit(complaint_id,event,detail,created) VALUES(?,?,?,?)',
                   (cid, name, json.dumps(detail), time.time()))
 
@@ -126,43 +157,49 @@ def create_app(data_dir=None, token=None):
     @app.get('/api/v1/health')
     def health():
         return {'status': 'ok', 'mode': 'offline', 'inference': 'UNAVAILABLE',
-                'reason': 'No verified local model installed', 'cloud_sync': 'NOT_CONFIGURED'}
+                'reason': 'No verified local model installed', 'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED'}
 
     @app.post('/api/v1/complaints', dependencies=[Depends(auth)], status_code=201)
     def submit(body: Intake, idempotency_key: str = Header(min_length=1, max_length=200)):
+        require_intake(body)
         if not body.text.strip():
             raise HTTPException(422, 'Text must contain non-whitespace characters')
         payload = body.model_dump_json()
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            old = c.execute('SELECT * FROM complaints WHERE idempotency=?', (idempotency_key,)).fetchone()
+            old = c.execute('SELECT * FROM visible_complaints WHERE idempotency=?', (idempotency_key,)).fetchone()
             if old:
                 if old['payload'] != payload:
                     raise HTTPException(409, 'Idempotency key used for different input')
                 return public(old)
+            if c.execute('SELECT 1 FROM main.complaints WHERE idempotency=?', (idempotency_key,)).fetchone():
+                raise HTTPException(409, 'Idempotency key unavailable; use a new key')
             cid = str(uuid.uuid4())
             c.execute('INSERT INTO complaints(id,idempotency,payload,status,created) VALUES(?,?,?,?,?)',
                       (cid, idempotency_key, payload, 'ANALYSIS_PENDING', time.time()))
             event(c, cid, 'STORED', {'inference': 'UNAVAILABLE'})
             c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,1)', (str(uuid.uuid4()), cid))
-            return public(c.execute('SELECT * FROM complaints WHERE id=?', (cid,)).fetchone())
+            return public(c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone())
 
     @app.get('/api/v1/complaints', dependencies=[Depends(auth)])
     def complaints():
         with db() as c:
-            return [public(r) for r in c.execute('SELECT * FROM complaints ORDER BY created DESC LIMIT 500')]
+            return [public(r) for r in c.execute('SELECT * FROM visible_complaints ORDER BY created DESC LIMIT 500')]
 
     @app.get('/api/v1/complaints/{cid}', dependencies=[Depends(auth)])
     def detail(cid: str):
         with db() as c:
-            r = c.execute('SELECT * FROM complaints WHERE id=?', (cid,)).fetchone()
+            r = c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone()
             if not r:
                 raise HTTPException(404, 'Complaint not found')
             return {**public(r), 'history': [dict(x) for x in c.execute('SELECT * FROM audit WHERE complaint_id=? ORDER BY id', (cid,))]}
 
     @app.post('/api/v1/complaints/{cid}/review', dependencies=[Depends(auth)])
     def review(cid: str, body: Review):
+        require_hr(body.department)
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            require_record(c, cid)
             updated = c.execute("UPDATE complaints SET review=?, version=version+1,status='REVIEWED' WHERE id=? AND version=?",
                                 (body.model_dump_json(), cid, body.version))
             if not updated.rowcount:
@@ -174,7 +211,7 @@ def create_app(data_dir=None, token=None):
     @app.post('/api/v1/complaints/{cid}/audio', dependencies=[Depends(auth)])
     async def audio(cid: str, file: UploadFile = File(...)):
         with db() as c:
-            row = c.execute('SELECT * FROM complaints WHERE id=?', (cid,)).fetchone()
+            row = c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Complaint not found')
             if row['media']:
@@ -193,31 +230,33 @@ def create_app(data_dir=None, token=None):
         except (wave.Error, EOFError, ValueError):
             raise HTTPException(415, 'Upload a complete uncompressed PCM WAV recording') from None
         path = data / 'media' / (str(uuid.uuid4()) + '.wav')
-        path.write_bytes(blob)
         checksum = hashlib.sha256(blob).hexdigest()
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            require_record(c, cid)
+            path.write_bytes(blob)
             changed = c.execute("UPDATE complaints SET media=?, checksum=?,status='TRANSCRIPTION_PENDING',version=version+1 WHERE id=? AND media IS NULL", (path.name, checksum, cid))
             if not changed.rowcount:
                 path.unlink()
                 raise HTTPException(409, 'Original audio already preserved')
             event(c, cid, 'TRANSCRIPTION_PENDING', {'sha256': checksum})
-            version = c.execute('SELECT version FROM complaints WHERE id=?', (cid,)).fetchone()[0]
+            version = c.execute('SELECT version FROM visible_complaints WHERE id=?', (cid,)).fetchone()[0]
             c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,?)', (str(uuid.uuid4()), cid, version))
         return {'status': 'TRANSCRIPTION_PENDING', 'sha256': checksum}
 
     @app.get('/api/v1/analytics', dependencies=[Depends(auth)])
     def analytics():
         with db() as c:
-            total = c.execute('SELECT count(*) FROM complaints').fetchone()[0]
-            reviewed = c.execute('SELECT count(*) FROM complaints WHERE review IS NOT NULL').fetchone()[0]
+            total = c.execute('SELECT count(*) FROM visible_complaints').fetchone()[0]
+            reviewed = c.execute('SELECT count(*) FROM visible_complaints WHERE review IS NOT NULL').fetchone()[0]
             return {'total': total, 'reviewed': reviewed, 'classified': 0, 'inference': 'UNAVAILABLE',
-                    'pending_sync': c.execute("SELECT count(*) FROM outbox WHERE status='PENDING'").fetchone()[0]}
+                    'pending_sync': c.execute("SELECT count(*) FROM visible_outbox WHERE status='PENDING'").fetchone()[0]}
 
     @app.get('/api/v1/sync', dependencies=[Depends(auth)])
     def sync():
         with db() as c:
-            return {'enabled': False, 'reason': 'Cloud project and runtime credentials not configured',
-                    'outbox': [dict(r) for r in c.execute('SELECT * FROM outbox ORDER BY rowid DESC LIMIT 500')]}
+            return {'enabled': worker.enabled, 'reason': 'Supabase delivery enabled' if worker.enabled else 'Cloud project and runtime credentials not configured; delivery worker offline',
+                    'outbox': [dict(r) for r in c.execute('SELECT * FROM visible_outbox ORDER BY rowid DESC LIMIT 500')]}
 
     @app.get('/api/v1/reports/complaints.csv', dependencies=[Depends(auth)])
     def report():
@@ -225,7 +264,7 @@ def create_app(data_dir=None, token=None):
         writer = csv.writer(stream)
         writer.writerow(['id', 'store', 'region', 'channel', 'original_text', 'status'])
         with db() as c:
-            for row in c.execute('SELECT * FROM complaints ORDER BY created'):
+            for row in c.execute('SELECT * FROM visible_complaints ORDER BY created'):
                 p = json.loads(row['payload'])
                 values = [row['id'], p['store_id'], p['region'], p['channel'], p['text'], row['status']]
                 writer.writerow(["'" + v if v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values])
@@ -235,6 +274,60 @@ def create_app(data_dir=None, token=None):
     register(app, db, auth, event, public, data, Intake, submit)
     from backend.exports import register_exports
     register_exports(app, db, auth)
+    from backend.delivery import configured_worker
+    worker = configured_worker(data / 'trugvox.db')
+    app.state.delivery_worker = worker
+
+    @asynccontextmanager
+    async def delivery_lifespan(app):
+        stop = asyncio.Event()
+        async def loop():
+            while not stop.is_set():
+                try:
+                    await asyncio.to_thread(worker.run_once)
+                except Exception:
+                    # A stale lease is recovered next cycle; never crash the local app.
+                    pass
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=2)
+                except TimeoutError:
+                    pass
+        task = asyncio.create_task(loop()) if worker.enabled else None
+        try:
+            yield
+        finally:
+            stop.set()
+            if task:
+                await task
+            if hasattr(worker, 'client'):
+                worker.client.close()
+    app.router.lifespan_context = delivery_lifespan
+
+    @app.get('/api/v1/delivery', dependencies=[Depends(auth)])
+    def delivery_status():
+        with db() as c:
+            rows = [dict(r) for r in c.execute('SELECT id,complaint_id,version,status,attempts,next_attempt,error,lease_until FROM visible_outbox ORDER BY rowid DESC LIMIT 500')]
+        return {'enabled': worker.enabled, 'provider': 'supabase' if worker.enabled else None,
+                'reason': 'Configured Supabase delivery worker' if worker.enabled else 'Offline: explicit sync enablement and all runtime credentials required', 'events': rows}
+
+    class Retry(BaseModel):
+        note: str = Field(min_length=1, max_length=500)
+
+    @app.post('/api/v1/delivery/{eid}/retry', dependencies=[Depends(auth)])
+    def retry_delivery(eid: str, body: Retry):
+        if principal.get().role != 'admin':
+            raise HTTPException(403, 'Administrator role required')
+        if not body.note.strip():
+            raise HTTPException(422, 'Retry justification required')
+        with db() as c:
+            row = c.execute('SELECT * FROM visible_outbox WHERE id=?', (eid,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Delivery event not found')
+            changed = c.execute("UPDATE outbox SET status='PENDING',attempts=0,next_attempt=0,error=NULL WHERE id=? AND status='FAILED'", (eid,))
+            if not changed.rowcount:
+                raise HTTPException(409, 'Only exhausted failures can be retried; conflicts require reconciliation')
+            event(c, row['complaint_id'], 'DELIVERY_MANUAL_RETRY', {'event_id': eid, 'note': body.note})
+        return {'status': 'PENDING', 'enabled': worker.enabled}
     return app
 
 app = create_app()

@@ -11,6 +11,7 @@ from typing import Literal
 
 from fastapi import Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from backend.access import require_intake, require_hr
 
 STATES = ['DETECTED', 'ASSIGNED', 'ACKNOWLEDGED', 'INVESTIGATING', 'ACTION_TAKEN', 'VERIFIED', 'RESOLVED']
 
@@ -72,8 +73,8 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             clauses.append("json_extract(review,'$.severity')='critical'")
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with db() as c:
-            total = c.execute('SELECT count(*) FROM complaints' + where, args).fetchone()[0]
-            rows = c.execute('SELECT * FROM complaints' + where + ' ORDER BY created DESC LIMIT ? OFFSET ?', [*args, limit, offset])
+            total = c.execute('SELECT count(*) FROM visible_complaints' + where, args).fetchone()[0]
+            rows = c.execute('SELECT * FROM visible_complaints' + where + ' ORDER BY created DESC LIMIT ? OFFSET ?', [*args, limit, offset])
             return {'total': total, 'items': [public(r) for r in rows], 'offset': offset}
 
     @app.get('/api/v1/operations/analytics', dependencies=[Depends(auth)])
@@ -81,7 +82,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
         groups = {k: Counter() for k in ['stores', 'regions', 'channels', 'languages', 'severity', 'departments', 'weeks']}
         actionable, reviewed = 0, 0
         with db() as c:
-            for row in c.execute('SELECT * FROM complaints'):
+            for row in c.execute('SELECT * FROM visible_complaints'):
                 p = json.loads(row['payload'])
                 for key, field in [('stores', 'store_id'), ('regions', 'region'), ('channels', 'channel'), ('languages', 'language')]:
                     groups[key][p.get(field) or 'Unknown'] += 1
@@ -93,7 +94,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
                     actionable += int(r['actionable'])
                     groups['severity'][r['severity']] += 1
                     groups['departments'][r['department']] += 1
-            states = dict(c.execute('SELECT state,count(*) FROM incidents GROUP BY state').fetchall())
+            states = dict(c.execute('SELECT state,count(*) FROM visible_incidents GROUP BY state').fetchall())
         return {**{k: dict(v) for k, v in groups.items()}, 'incident_states': states,
                 'reviewed': reviewed, 'actionable_reviewed': actionable,
                 'basis': 'Receipt time in UTC; severity, actionability and departments are human reviewed only'}
@@ -113,11 +114,11 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             raise HTTPException(422, 'Use a valid ascending YYYY-MM-DD date range') from exc
         where = ' AND '.join(clauses)
         with db() as c:
-            total = c.execute('SELECT count(*) FROM complaints WHERE ' + where, args).fetchone()[0]
-            reviewed = c.execute('SELECT count(*) FROM complaints WHERE ' + where + ' AND review IS NOT NULL', args).fetchone()[0]
-            incident_count = c.execute('SELECT count(*) FROM incidents WHERE complaint_id IN (SELECT id FROM complaints WHERE '+where+')', args).fetchone()[0]
+            total = c.execute('SELECT count(*) FROM visible_complaints WHERE ' + where, args).fetchone()[0]
+            reviewed = c.execute('SELECT count(*) FROM visible_complaints WHERE ' + where + ' AND review IS NOT NULL', args).fetchone()[0]
+            incident_count = c.execute('SELECT count(*) FROM visible_incidents WHERE complaint_id IN (SELECT id FROM visible_complaints WHERE '+where+')', args).fetchone()[0]
             evidence = []
-            for row in c.execute('SELECT * FROM complaints WHERE ' + where + ' ORDER BY created DESC LIMIT 50', args):
+            for row in c.execute('SELECT * FROM visible_complaints WHERE ' + where + ' ORDER BY created DESC LIMIT 50', args):
                 p = json.loads(row['payload'])
                 r = json.loads(row['review']) if row['review'] else {}
                 evidence.append({'id': row['id'], 'store': p['store_id'], 'text': p['text'], 'severity': r.get('severity'), 'department': r.get('department')})
@@ -125,8 +126,10 @@ def register(app, db, auth, event, public, data, intake_model, submit):
 
     @app.post('/api/v1/incidents', dependencies=[Depends(auth)], status_code=201)
     def create_incident(body: IncidentCreate):
+        require_hr(body.department)
         with db() as c:
-            if not c.execute('SELECT 1 FROM complaints WHERE id=?', (body.complaint_id,)).fetchone():
+            c.execute('BEGIN IMMEDIATE')
+            if not c.execute('SELECT 1 FROM visible_complaints WHERE id=?', (body.complaint_id,)).fetchone():
                 raise HTTPException(404, 'Evidence complaint not found')
             cid, now = str(uuid.uuid4()), time.time()
             c.execute('INSERT INTO incidents(id,complaint_id,title,department,state,created,updated) VALUES(?,?,?,?,?,?,?)',
@@ -139,20 +142,22 @@ def register(app, db, auth, event, public, data, intake_model, submit):
     @app.get('/api/v1/incidents', dependencies=[Depends(auth)])
     def incidents():
         with db() as c:
-            return [dict(r) for r in c.execute('SELECT * FROM incidents ORDER BY updated DESC LIMIT 500')]
+            return [dict(r) for r in c.execute('SELECT * FROM visible_incidents ORDER BY updated DESC LIMIT 500')]
 
     @app.get('/api/v1/incidents/{iid}', dependencies=[Depends(auth)])
     def incident(iid: str):
         with db() as c:
-            row = c.execute('SELECT * FROM incidents WHERE id=?', (iid,)).fetchone()
+            row = c.execute('SELECT * FROM visible_incidents WHERE id=?', (iid,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Incident not found')
             return {**dict(row), 'history': [dict(r) for r in c.execute('SELECT * FROM incident_events WHERE incident_id=? ORDER BY id', (iid,))]}
 
     @app.patch('/api/v1/incidents/{iid}', dependencies=[Depends(auth)])
     def update_incident(iid: str, body: IncidentUpdate):
+        require_hr(body.department)
         with db() as c:
-            row = c.execute('SELECT * FROM incidents WHERE id=?', (iid,)).fetchone()
+            c.execute('BEGIN IMMEDIATE')
+            row = c.execute('SELECT * FROM visible_incidents WHERE id=?', (iid,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Incident not found')
             previous = row['state']
@@ -175,7 +180,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
     @app.get('/api/v1/jobs', dependencies=[Depends(auth)])
     def jobs():
         with db() as c:
-            return [dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY rowid DESC LIMIT 500')]
+            return [dict(r) for r in c.execute('SELECT * FROM visible_jobs ORDER BY rowid DESC LIMIT 500')]
 
     @app.post('/api/v1/import/csv', dependencies=[Depends(auth)])
     async def import_csv(file: UploadFile = File(...)):
@@ -194,6 +199,8 @@ def register(app, db, auth, event, public, data, intake_model, submit):
             validated = [intake_model(**{k: r.get(k) for k in fields}, language=r.get('language') or None) for r in rows]
             if any(not r.text.strip() for r in validated):
                 raise ValueError('Blank complaint text')
+            for row in validated:
+                require_intake(row)
         except (UnicodeError, ValueError, csv.Error) as exc:
             raise HTTPException(422, str(exc)) from exc
         digest = hashlib.sha256(raw).hexdigest()
@@ -204,7 +211,7 @@ def register(app, db, auth, event, public, data, intake_model, submit):
     def media(cid: str):
         from fastapi.responses import FileResponse
         with db() as c:
-            row = c.execute('SELECT media,checksum FROM complaints WHERE id=?', (cid,)).fetchone()
+            row = c.execute('SELECT media,checksum FROM visible_complaints WHERE id=?', (cid,)).fetchone()
         if not row or not row['media']:
             raise HTTPException(404, 'No audio attached')
         path = data / 'media' / row['media']

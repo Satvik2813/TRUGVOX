@@ -1,0 +1,150 @@
+"""Transactional outbox delivery with immutable snapshots, leases and conflict isolation."""
+import hashlib
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from backend.transports import ConflictError, OfflineError
+
+class DeliveryWorker:
+    def __init__(self, path, handler=None, *, enabled=False):
+        self.path, self.handler, self.enabled = path, handler, enabled
+        with self.db() as c:
+            columns = {r[1] for r in c.execute('PRAGMA table_info(outbox)')}
+            for name, sql_type in [('snapshot', 'TEXT'), ('lease_token', 'TEXT'), ('lease_until', 'REAL NOT NULL DEFAULT 0'),
+                                   ('receipt', 'TEXT')]:
+                if name not in columns:
+                    c.execute(f'ALTER TABLE outbox ADD COLUMN {name} {sql_type}')
+            c.execute('''CREATE TABLE IF NOT EXISTS cloud_receipts(
+              complaint_id TEXT PRIMARY KEY, remote_version INTEGER NOT NULL, event_id TEXT NOT NULL)''')
+            # Historical events predate snapshots. Never fabricate their historical contents.
+            c.execute("UPDATE outbox SET status='SUPERSEDED',error='Legacy event has no historical snapshot' WHERE snapshot IS NULL AND version<>(SELECT version FROM complaints WHERE id=complaint_id)")
+            c.execute('''UPDATE outbox SET snapshot=(SELECT json_object(
+              'id',c.id,'version',c.version,'payload',json(c.payload),'review',json(c.review),
+              'status',c.status,'media',c.media,'checksum',c.checksum) FROM complaints c WHERE c.id=complaint_id)
+              WHERE snapshot IS NULL AND version=(SELECT version FROM complaints WHERE id=complaint_id)''')
+            c.executescript('''
+            CREATE TRIGGER IF NOT EXISTS snapshot_outbox AFTER INSERT ON outbox BEGIN
+              UPDATE outbox SET snapshot=(SELECT json_object('id',c.id,'version',c.version,
+                'payload',json(c.payload),'review',json(c.review),'status',c.status,
+                'media',c.media,'checksum',c.checksum) FROM complaints c WHERE c.id=NEW.complaint_id)
+              WHERE id=NEW.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS immutable_snapshot BEFORE UPDATE OF snapshot ON outbox
+              WHEN OLD.snapshot IS NOT NULL AND NEW.snapshot IS NOT OLD.snapshot BEGIN
+              SELECT RAISE(ABORT,'Outbox snapshot is immutable');
+            END;
+            ''')
+
+    @contextmanager
+    def db(self):
+        c = sqlite3.connect(self.path, timeout=20)
+        c.row_factory = sqlite3.Row
+        try:
+            with c:
+                yield c
+        finally:
+            c.close()
+
+    def claim(self, now):
+        with self.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            # One in-flight writer per database serializes non-atomic Google transports too.
+            if c.execute("SELECT 1 FROM outbox WHERE status='RUNNING' AND lease_until>?", (now,)).fetchone():
+                return None
+            row = c.execute('''SELECT o.* FROM outbox o WHERE
+              ((o.status='PENDING' AND o.next_attempt<=?) OR (o.status='RUNNING' AND o.lease_until<=?))
+              AND o.snapshot IS NOT NULL AND NOT EXISTS(SELECT 1 FROM outbox older
+                WHERE older.complaint_id=o.complaint_id AND older.version<o.version
+                AND older.status NOT IN ('DONE','SUPERSEDED'))
+              ORDER BY o.rowid LIMIT 1''', (now, now)).fetchone()
+            if not row:
+                return None
+            lease = uuid.uuid4().hex
+            c.execute("UPDATE outbox SET status='RUNNING',attempts=attempts+1,lease_token=?,lease_until=? WHERE id=?",
+                      (lease, now + 120, row['id']))
+            job = dict(c.execute('SELECT * FROM outbox WHERE id=?', (row['id'],)).fetchone())
+            receipt = c.execute('SELECT remote_version FROM cloud_receipts WHERE complaint_id=?', (row['complaint_id'],)).fetchone()
+            job['expected_remote_version'] = receipt[0] if receipt else 0
+            return job
+
+    def complete(self, job, state, receipt=None, now=None):
+        now = time.time() if now is None else now
+        delay = min(3600, 5 * 2 ** min(job['attempts'], 10))
+        with self.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            r = c.execute("UPDATE outbox SET status=?,receipt=?,error=?,next_attempt=?,lease_until=0 WHERE id=? AND status='RUNNING' AND lease_token=? AND lease_until>?",
+                          (state, json.dumps(receipt) if receipt else None,
+                           None if state == 'DONE' else 'Remote version conflict; review required' if state == 'CONFLICT' else 'Delivery failed; retry scheduled' if state == 'PENDING' else 'Delivery retry limit reached',
+                           now + delay, job['id'], job['lease_token'], now))
+            if not r.rowcount:
+                raise ValueError('Delivery lease expired or was reclaimed')
+            if state == 'DONE':
+                c.execute('INSERT INTO cloud_receipts VALUES(?,?,?) ON CONFLICT(complaint_id) DO UPDATE SET remote_version=excluded.remote_version,event_id=excluded.event_id',
+                          (job['complaint_id'], receipt['version'], job['id']))
+            c.execute('INSERT INTO audit(complaint_id,event,detail,created) VALUES(?,?,?,?)',
+                      (job['complaint_id'], 'DELIVERY_' + state, json.dumps({'event_id': job['id'], 'actor': 'delivery-worker'}), now))
+
+    def run_once(self, now=None):
+        if not self.enabled or self.handler is None:
+            return 'DISABLED'
+        explicit_clock = now
+        now = time.time() if now is None else now
+        job = self.claim(now)
+        if not job:
+            return 'IDLE'
+        try:
+            receipt = self.handler(job['id'], json.loads(job['snapshot']), job['expected_remote_version'])
+            if not isinstance(receipt, dict) or not isinstance(receipt.get('version'), int) or receipt['version'] <= job['expected_remote_version']:
+                raise ValueError('Invalid delivery receipt')
+        except ConflictError:
+            state, receipt = 'CONFLICT', None
+        except Exception:
+            # No provider body, credential or complaint content enters error diagnostics.
+            state, receipt = ('FAILED' if job['attempts'] >= 8 else 'PENDING'), None
+        else:
+            state = 'DONE'
+        self.complete(job, state, receipt, now=now if explicit_clock is not None else time.time())
+        return state
+
+def configured_worker(path):
+    import os
+    import httpx
+    from backend.transports import SupabaseAdapter
+    if os.environ.get('TRUGVOX_SYNC_ENABLED') != '1':
+        return DeliveryWorker(path)
+    names = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_USER_TOKEN', 'TRUGVOX_ORGANIZATION_ID']
+    if any(not os.environ.get(name) for name in names):
+        return DeliveryWorker(path)
+    try:
+        uuid.UUID(os.environ['TRUGVOX_ORGANIZATION_ID'])
+        if not os.environ['SUPABASE_URL'].startswith('https://'):
+            raise ValueError('HTTPS required')
+    except ValueError:
+        return DeliveryWorker(path)
+    client = httpx.Client(timeout=30, follow_redirects=False)
+    adapter = SupabaseAdapter(client, os.environ['SUPABASE_URL'], os.environ['SUPABASE_ANON_KEY'], os.environ['SUPABASE_USER_TOKEN'], enabled=True)
+    worker = DeliveryWorker(path, SupabaseDelivery(adapter, os.environ['TRUGVOX_ORGANIZATION_ID']), enabled=True)
+    worker.client = client
+    return worker
+
+class SupabaseDelivery:
+    def __init__(self, adapter, organization_id):
+        self.adapter, self.organization_id = adapter, organization_id
+
+    def __call__(self, event_id, snapshot, expected_version):
+        p = snapshot['payload']
+        document = {'organization_id': self.organization_id, 'store_id': p['store_id'], 'region': p['region'],
+                    'original_text': p['text'], 'sensitive_hr': p.get('sensitive_hr', False),
+                    'event_id': event_id, 'local_version': snapshot['version'], 'source_payload': p,
+                    'local_review': snapshot['review'], 'status': snapshot['status'], 'audio_checksum': snapshot['checksum']}
+        try:
+            result = self.adapter.compare_and_swap(snapshot['id'], expected_version, document)
+        except ConflictError:
+            # Recover a response lost after a successful RPC without overwriting another edit.
+            remote = self.adapter.get_complaint(snapshot['id'])
+            if not remote or remote.get('payload') != document:
+                raise
+            result = remote
+        return {'version': result['version'], 'event_id': event_id}

@@ -95,3 +95,8 @@ class SupabaseAdapter(OnlineAdapter):
         return self.request('POST', self.url + '/rest/v1/rpc/trugvox_sync_complaint', headers=self.headers,
                             json={'p_id': complaint_id, 'p_expected_version': expected_version,
                                   'p_document': document}).json()
+
+    def get_complaint(self, complaint_id):
+        rows = self.request('GET', self.url + '/rest/v1/complaints', headers=self.headers,
+                            params={'id': 'eq.' + complaint_id, 'select': 'id,version,payload', 'limit': '1'}).json()
+        return rows[0] if rows else None

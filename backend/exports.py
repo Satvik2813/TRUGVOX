@@ -10,7 +10,7 @@ from backend.privacy import redact
 def register_exports(app, db, auth):
     def records(redacted):
         with db() as c:
-            rows = c.execute('SELECT * FROM complaints ORDER BY created').fetchall()
+            rows = c.execute('SELECT * FROM visible_complaints ORDER BY created').fetchall()
         for r in rows:
             p = json.loads(r['payload'])
             text = redact(p['text'])['text'] if redacted else p['text']
@@ -20,7 +20,7 @@ def register_exports(app, db, auth):
     @app.get('/api/v1/complaints/{cid}/privacy', dependencies=[Depends(auth)])
     def privacy(cid: str):
         with db() as c:
-            r = c.execute('SELECT payload FROM complaints WHERE id=?', (cid,)).fetchone()
+            r = c.execute('SELECT payload FROM visible_complaints WHERE id=?', (cid,)).fetchone()
         if not r:
             raise HTTPException(404, 'Complaint not found')
         return redact(json.loads(r['payload'])['text'])

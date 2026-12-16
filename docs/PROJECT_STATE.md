@@ -37,7 +37,15 @@
 
 ## Pending implementation
 
-Cloud provider delivery/conflict worker and OAuth refresh; resumable Drive uploads; transcription worker; full Supabase data model/Realtime and deployed Auth/RLS validation; local scoped RBAC; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
+Cloud conflict reconciliation and OAuth/session refresh; Google pipeline delivery and resumable Drive uploads; transcription worker; full Supabase data model/Realtime and deployed Auth/RLS validation; AI training/inference; detector; taxonomy editing; official weekly issue briefs; remaining frontend views; competition package. These are not claimed complete.
+
+## Implemented in the fourth development pass
+
+- Local admin/reviewer/viewer identities with hashed tokens, store/region scopes, explicit HR permission, immediate revocation and actor audits. Accounts are provisioned through the OS-protected CLI, not a self-service role endpoint.
+- Scoped read views cover complaints, counts, search, CSV/XLSX/PDF exports, audio/privacy, incidents, job queues and delivery events. Mutation scope is checked before writes; imports authorize the entire file before inserting rows.
+- Durable Supabase outbox worker with immutable transactional snapshots, serialized leases, per-complaint ordering, capped retries, exhausted-failure retries with administrator justification, and safe conflict holds. Lost successful responses reconcile by exact event readback. Legacy unsnapshotted old events are explicitly superseded.
+- Worker starts through the server lifespan only when sync is explicitly enabled and all required settings exist; default remains disabled/offline. Prepared Google and Groq adapters remain unconnected.
+- Dashboard shows signed-in role/scopes, read-only controls, worker event state and administrator retry controls. See DELIVERY_AND_ACCESS.md for configuration and limitations.
 
 ## Implemented in the third development pass
 
