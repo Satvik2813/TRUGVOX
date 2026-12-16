@@ -1,20 +1,21 @@
 # Acceptance report — 2026-12-16
 
-Full product acceptance: **NOT PASSED**. Foundation acceptance only.
+Full product acceptance: NOT PASSED. Local operations implementation verified with 13 automated tests.
 
-Executed on Windows / Python 3.13.15:
+Commands:
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q --basetemp=.test-tmp-2
-.\.venv\Scripts\python -m compileall -q backend
+.\.venv\Scripts\python -m pytest -q --basetemp=.test-tmp-4
+.\.venv\Scripts\python -m compileall -q backend scripts
+node --check web/operations.js
 ```
 
-Actual test output: [test-output.txt](test-output.txt).
+Actual output: [test-output.txt](test-output.txt). Thirteen tests passed, with one Starlette/AnyIO deprecation warning. Coverage includes intake/restart, idempotency, auth and throttling, review conflicts/audits, audio preservation, CSV formula protection, evidence/taxonomy validation, unavailable inference, incident transitions, CSV import/search/analytics/jobs, leased queue recovery/backoff/conflicts, backup/restore, report date validation, host/origin protections and security headers.
 
-Seven automated tests cover local intake, duplicate prevention, persistence across app recreation, authentication rejection, validation, review auditing and stale-version conflict, pending audio preservation/checksum, CSV injection neutralization, exact evidence/taxonomy validation, and explicit model unavailability. A test blocks socket.create_connection for the exercised intake/restart flow. This is not a complete machine-level airplane-mode test.
+Browser checks: logged into the actual loopback app with its local operator token; verified empty dashboard totals, review filter controls and store analytics empty states. No fake records seeded. The live dashboard remains open for user review. Full intake-to-incident browser interaction has not yet been tested; corresponding APIs have automated tests.
 
-The first test run failed before application tests due to inaccessible default Windows pytest temporary storage. Re-running with an explicit workspace basetemp passed. A dependency deprecation warning remains for Starlette's AnyIO BlockingPortal alias.
+Failures encountered and resolved: initial pytest Windows temp-directory permissions (explicit basetemp); Windows backup temporary database handle retained (explicit connection closing). Browser checking revealed a CSS hidden/layout collision; a global hidden attribute rule now enforces panel visibility.
 
-Not executed: real browser interaction, full network disconnection, concurrent-load/crash recovery, clean installation on a separate machine, multiuser role tests, RLS, live cloud writes, Groq, cloud reconnection/conflicts, official evaluator, model benchmarks or 65-scenario stress matrix. No successful cloud integration or model metric is claimed.
+Not verified: machine-level airplane-mode acceptance, external integrations, concurrent load, process-kill recovery, production cloud Auth/RLS, official model metrics, organizer evaluator, all 65 stress scenarios, clean installation on another machine. A test blocks socket.create_connection during the exercised intake/restart path; this is not full network isolation.
 
-Known limitations: one local full-access operator role; no rate limiter or PII redactor; no cloud worker; no local model; no inference result publication; simple initial WAV signature validation does not establish playable media; audio and SQLite writes are not one filesystem transaction (a crash can leave an orphan audio file); static dashboard served by FastAPI rather than the recommended Next.js stack; only complaint CSV reports are implemented. Protect local storage with Windows account permissions and retain loopback binding. Do not use this foundation as a publicly exposed service.
+See SECURITY.md and LOCAL_WORKFLOWS.md for known limitations. Credential-independent implementation remains for provider adapters/migrations, more complete reporting/export, scoped authorization, PII protection and research tooling. No model, official classification score, cloud success or full completion is claimed.

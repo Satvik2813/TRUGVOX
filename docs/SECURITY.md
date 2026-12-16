@@ -1,0 +1,5 @@
+# Local security status
+
+Implemented and tested: bearer auth rejection, failed-login throttling, valid-operator access after throttling, trusted-host enforcement, cross-origin denial, frame blocking, no-store headers, CSV formula neutralization, review version conflicts and exact evidence checks. The UI inserts complaint evidence using textContent; complaint content cannot invoke commands. Media retrieval verifies its stored checksum.
+
+Single local operator, not organization/store RBAC. Bind only to loopback. OS account permissions protect data and token; no at-rest encryption is provided. CSP currently allows inline scripts/styles for the original dashboard. Successful authenticated requests are not rate limited. WAV intake initially checks only the RIFF/WAVE signature. File writes and SQLite changes are not atomic across the filesystem; interrupted writes can leave orphan media. PII redaction is not implemented. Provider adapters, cloud auth, SQL RLS and abuse/load tests remain outstanding. Do not expose the server publicly.

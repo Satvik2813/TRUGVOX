@@ -9,11 +9,13 @@ import secrets
 import sqlite3
 import time
 import uuid
+from collections import defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, Request
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -74,9 +76,31 @@ def create_app(data_dir=None, token=None):
         ''')
 
     app = FastAPI(title='TRUGVOX', version='0.1.0')
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
+    attempts = defaultdict(deque)
+
+    @app.middleware('http')
+    async def security_headers(request: Request, call_next):
+        origin = request.headers.get('origin')
+        if origin and origin not in ('http://127.0.0.1:8000', 'http://localhost:8000', 'http://testserver'):
+            return Response('Cross-origin request denied', status_code=403)
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'"
+        return response
 
     def auth(authorization: str = Header(default='')):
         if not hmac.compare_digest(authorization, 'Bearer ' + token):
+            bucket = attempts['unauthorized']
+            now = time.monotonic()
+            while bucket and bucket[0] < now - 60:
+                bucket.popleft()
+            if len(bucket) >= 30:
+                raise HTTPException(429, 'Too many failed authentication attempts; retry in one minute', headers={'Retry-After': '60'})
+            bucket.append(now)
             raise HTTPException(401, 'Local operator token required')
 
     def event(c, cid, name, detail):
@@ -94,6 +118,10 @@ def create_app(data_dir=None, token=None):
     def index():
         return FileResponse(ROOT / 'web' / 'index.html')
 
+    @app.get('/operations.js')
+    def operations_script():
+        return FileResponse(ROOT / 'web' / 'operations.js', media_type='text/javascript')
+
     @app.get('/api/v1/health')
     def health():
         return {'status': 'ok', 'mode': 'offline', 'inference': 'UNAVAILABLE',
@@ -105,6 +133,7 @@ def create_app(data_dir=None, token=None):
             raise HTTPException(422, 'Text must contain non-whitespace characters')
         payload = body.model_dump_json()
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
             old = c.execute('SELECT * FROM complaints WHERE idempotency=?', (idempotency_key,)).fetchone()
             if old:
                 if old['payload'] != payload:
@@ -195,6 +224,8 @@ def create_app(data_dir=None, token=None):
                 writer.writerow(["'" + v if v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values])
         return Response(stream.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename=trugvox-complaints.csv'})
 
+    from backend.operations import register
+    register(app, db, auth, event, public, data, Intake, submit)
     return app
 
 app = create_app()
