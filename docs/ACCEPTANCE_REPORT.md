@@ -1,5 +1,7 @@
 # Acceptance report — 2026-12-16
 
+Incident reconciliation verification passed 59 Python tests and the four-migration PGlite harness. Tests exercised administrator scope and HR access, both resolution choices, stale versions, later local edits, receipt replay, and intact cloud history. The restarted dashboard returned healthy in offline mode and served the incident reconciliation controls. Supabase HTTP was mocked.
+
 Workspace write verification passed 56 Python tests and the three-migration PGlite harness. The tests covered durable incident history, validated prediction queueing, aggregate report publication, provider receipt replay, scopes and version conflicts. The restarted dashboard served the updated workspace queue panel and returned a healthy offline response. Hosted writes await an authorized Supabase project and credentials.
 
 Latest reconciliation and session refresh check passed 50 tests with one existing dependency warning. The suite exercised stale local and remote versions, compare-and-swap after concurrent cloud edits, cloud review preservation, HR visibility, provider repair, OAuth refresh after a 401, proactive expiry refresh and rotating Supabase refresh tokens across restart. Provider calls were mocked. The restarted local server returned a healthy response and served the updated dashboard script.

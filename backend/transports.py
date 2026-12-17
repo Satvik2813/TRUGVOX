@@ -120,3 +120,17 @@ class SupabaseAdapter(OnlineAdapter):
     def write_workspace(self, event_id, kind, document):
         return self.request('POST', self.url + '/rest/v1/rpc/trugvox_write_workspace', headers=self.headers,
                             json={'p_event': event_id, 'p_kind': kind, 'p_document': document}).json()
+
+    def get_incident(self, incident_id):
+        rows = self.request('GET', self.url + '/rest/v1/incidents', headers=self.headers, params={
+            'id': 'eq.' + incident_id, 'limit': '1',
+            'select': 'id,organization_id,complaint_id,title,state,department,version,sensitive_hr,'
+                      'complaint:complaints(region,store_id,sensitive_hr),'
+                      'history:incident_events(id,state,department,note,created_at)',
+            'history.order': 'created_at.desc,id.asc', 'history.limit': '25',
+        }).json()
+        return rows[0] if rows else None
+
+    def reconcile_incident(self, event_id, document):
+        return self.request('POST', self.url + '/rest/v1/rpc/trugvox_reconcile_incident', headers=self.headers,
+                            json={'p_event': event_id, 'p_document': document}).json()

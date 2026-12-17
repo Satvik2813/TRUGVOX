@@ -10,12 +10,21 @@ Run the local SQL harness with `node tools/test-rls.mjs` and the application sui
 
 ## Local workspace writes
 
-Apply all three migrations in order. Provision the destination organization, stores, regions, department codes matching the local department labels, and approved model versions. The existing authenticated Supabase delivery account must have reviewer or administrator membership for the records it sends. Google-only delivery does not send the normalized workspace records.
+Apply all four migrations in order. Provision the destination organization, stores, regions, department codes matching the local department labels, and approved model versions. The existing authenticated Supabase delivery account must have reviewer or administrator membership for the records it sends. Google-only delivery does not send the normalized workspace records.
 
-Incident creation and lifecycle updates queue a snapshot with the incident history in the same local transaction. Startup also queues the latest snapshot for existing incidents. Incident and prediction writes wait for a successful Supabase complaint delivery. Per-incident ordering prevents a later revision from skipping a failed or conflicting earlier one. The database records idempotent event receipts and checks the previous incident revision. Normalized conflicts are visible in Processing jobs. Administrator conflict resolution for this queue remains pending.
+Incident creation and lifecycle updates queue a snapshot with the incident history in the same local transaction. Startup also queues the latest snapshot for existing incidents. Incident and prediction writes wait for a successful Supabase complaint delivery. Per-incident ordering prevents a later revision from skipping a failed or conflicting earlier one. The database records idempotent event receipts and checks the previous incident revision. Normalized conflicts are visible in Processing jobs.
 
 The prediction endpoint runs the explicitly injected verified engine and validates its issue ID against the supplied organizer taxonomy. Both sides verify evidence offsets and quotes against original complaint text. Hosted prediction delivery requires a corresponding cloud model version. The test engine and taxonomy are fixtures and the default runtime has no verified artifacts configured.
 
 Use **Regional report → Queue cloud summary** with an explicit UTC date range. Publishing requires regional access without a store restriction. The outbox carries the complaint, review, and incident counts, without evidence quotes or generated document files. Summaries produced with HR access are restricted to HR-authorized cloud readers. Repeating publication with the same scope, dates and counts returns the same queued record.
 
 The local tests cover snapshot version ordering and restart, missing parents, repeat publication, permission checks, and isolated incident conflicts. The PostgreSQL harness covers the actual RPC, receipt replay, history, stale revision rejection, evidence validation and aggregate-only report writes.
+
+## Incident reconciliation
+
+In **Processing jobs**, a scoped local administrator can open **Reconcile incident** and compare the local state with the current Supabase state and recent cloud history. The cloud incident must match the local organization, complaint, store and region. Restricted history requires HR access. Enter a justification and select a resolution.
+
+- **Keep cloud version** retires queued local edits through the reviewed version. Local records and their histories stay available. A later local lifecycle change uses the reviewed cloud revision as its starting point.
+- **Queue local state** retires the reviewed queued edits and sends the latest local state and department with a new resolution entry. Supabase retains its prior history entries and title. Detailed local history remains in the local incident and archived queue snapshots.
+
+Changing either side before confirmation invalidates the review. Changing the cloud revision before delivery raises another conflict. The RPC requires a scoped Supabase administrator for reconciliation and subsequent writes to a reconciled incident. Reviewers can continue the normal delivery path for incidents without a reconciliation decision. If the matching cloud incident is unavailable, repair its cloud access or identity before reopening the conflict. The default offline runtime keeps the dashboard and local records available.

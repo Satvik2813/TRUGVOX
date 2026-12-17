@@ -37,7 +37,13 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Administrator reconciliation for conflicting normalized incident writes. Model acquisition and training, automated inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Model acquisition and training, automated inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+
+## Administrator incident reconciliation
+
+- Processing jobs exposes both versions of a conflicting incident to scoped administrators. Administrators can keep the cloud version or queue the latest local state with a written justification.
+- Resolution supersedes the reviewed queued edits, records the decision in the local audit trail, and pins the next cloud write to an explicit revision. Publishing appends a resolution event alongside existing cloud history. Later edits to either side can trigger a fresh review.
+- Verified with mocked Supabase HTTP and the actual migration in embedded PostgreSQL. Hosted acceptance still requires an authorized project. [Incident reconciliation setup](SUPABASE_WORKSPACE.md#incident-reconciliation).
 
 ## Supabase writes from local workflows
 

@@ -48,7 +48,7 @@ class DurableQueue:
                   AND NOT EXISTS (SELECT 1 FROM delivery_jobs older
                     WHERE json_extract(older.payload,'$.kind')=json_extract(j.payload,'$.kind')
                       AND json_extract(older.payload,'$.id')=json_extract(j.payload,'$.id')
-                      AND older.rowid<j.rowid AND older.state<>'DONE')"""
+                      AND older.rowid<j.rowid AND older.state NOT IN ('DONE','SUPERSEDED'))"""
             row = c.execute("""SELECT j.* FROM delivery_jobs j
                 WHERE ((j.state='PENDING' AND j.due<=?) OR (j.state='RUNNING' AND j.lease_until<=?))
                 """ + filters + " ORDER BY j.due,j.rowid LIMIT 1", (now, now)).fetchone()
@@ -64,7 +64,8 @@ class DurableQueue:
         delay = min(3600, 5 * 2 ** min(job['attempts'], 10)) if error else 0
         with self.connect() as c:
             changed = c.execute("UPDATE delivery_jobs SET state=?,due=?,error=?,lease_until=0 WHERE id=? AND lease_token=? AND state='RUNNING' AND lease_until>?",
-                                (state, now + delay, 'Transport failed; inspect protected worker logs' if error else None, job['id'], job['lease_token'], now))
+                                (state, now + delay, 'Transport failed; inspect protected worker logs' if error else
+                                 'Cloud conflict requires review' if conflict else None, job['id'], job['lease_token'], now))
             if not changed.rowcount:
                 raise ValueError('Lease expired or job already reclaimed')
         return state

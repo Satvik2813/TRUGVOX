@@ -1,1 +1,1 @@
-PASS: all migrations, scoped writes, idempotency, version conflicts, exact prediction evidence and regional summary isolation verified in PGlite.
+PASS: migrations, scoped writes, idempotency, incident reconciliation and preserved history verified in PGlite.

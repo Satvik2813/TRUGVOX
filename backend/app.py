@@ -351,6 +351,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     app.router.lifespan_context = delivery_lifespan
     from backend.reconciliation import register_reconciliation
     register_reconciliation(app, db, auth, event)
+    from backend.incident_reconciliation import register_incident_reconciliation
+    register_incident_reconciliation(app, db, auth, event, workspace_sync)
 
     @app.get('/api/v1/delivery', dependencies=[Depends(auth)])
     def delivery_status():

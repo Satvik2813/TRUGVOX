@@ -26,11 +26,16 @@ class WorkspaceSync:
                     id TEXT PRIMARY KEY, region TEXT NOT NULL, period_start TEXT NOT NULL,
                     period_end TEXT NOT NULL, sensitive_hr INTEGER NOT NULL, summary TEXT NOT NULL,
                     created REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS incident_cloud_bases (
+                    incident_id TEXT PRIMARY KEY REFERENCES incidents(id),
+                    local_version INTEGER NOT NULL, cloud_version INTEGER NOT NULL);
             """)
 
-    def incident(self, c, incident_id):
+    def incident(self, c, incident_id, *, resolution_id=None, resolution_note=None):
         row = dict(c.execute('SELECT * FROM incidents WHERE id=?', (incident_id,)).fetchone())
         key = f"incident:{incident_id}:{row['version']}"
+        if resolution_id:
+            key += ':resolution:' + resolution_id
         if c.execute('SELECT 1 FROM delivery_jobs WHERE key=?', (key,)).fetchone():
             return
         history = [dict(event) for event in c.execute(
@@ -39,7 +44,18 @@ class WorkspaceSync:
             entry['id'] = str(uuid.uuid5(uuid.UUID(incident_id), str(entry['id'])))
             entry['created_at'] = datetime.fromtimestamp(entry.pop('created'), timezone.utc).isoformat()
         row['sensitive_hr'] = any(e['department'] == 'HR' for e in history) or row['department'] == 'HR'
-        self.queue.put(key, {**row, 'kind': 'incident', 'history': history}, c)
+        document = {**row, 'kind': 'incident', 'history': history}
+        base = c.execute('SELECT local_version,cloud_version FROM incident_cloud_bases WHERE incident_id=?',
+                         (incident_id,)).fetchone()
+        if base:
+            change = dict(history[-1])
+            document['expected_cloud_version'] = base['cloud_version'] + row['version'] - base['local_version'] - 1
+            document['history'] = [change]
+            if resolution_id:
+                change['id'] = str(uuid.UUID(resolution_id))
+                change['note'] = 'Administrator reconciliation: ' + resolution_note
+                change['created_at'] = datetime.now(timezone.utc).isoformat()
+        return self.queue.put(key, document, c)
 
     def run_once(self):
         if self.cloud is None:
@@ -49,8 +65,11 @@ class WorkspaceSync:
             return 'IDLE'
         document = json.loads(job['payload'])
         try:
-            result = self.cloud.adapter.write_workspace(job['id'], document['kind'],
-                {**document, 'organization_id': self.cloud.organization_id})
+            document['organization_id'] = self.cloud.organization_id
+            if document['kind'] == 'incident' and 'expected_cloud_version' in document:
+                result = self.cloud.adapter.reconcile_incident(job['id'], document)
+            else:
+                result = self.cloud.adapter.write_workspace(job['id'], document['kind'], document)
             if not isinstance(result, dict) or result.get('event_id') != job['id']:
                 raise ValueError('Invalid workspace write receipt')
         except ConflictError:

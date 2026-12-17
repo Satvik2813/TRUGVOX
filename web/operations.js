@@ -134,10 +134,57 @@ setInterval(updateCloudActivity, 5000);
 const previousSettings=settings;settings=()=>{previousSettings();for(let p of panel.querySelectorAll('p')){if(p.textContent.startsWith('Local single-operator'))p.textContent='Local administrator, reviewer and viewer roles are enforced by the backend. Data is limited by configured store/region scopes and explicit HR access. Tokens stay in memory and may be revoked by the OS-authorized account manager.';if(p.textContent.startsWith('Google Drive/Sheets'))p.textContent='Supabase delivery is connected to the durable outbox worker and remains disabled without explicit configuration. Google transports and Groq transcription are prepared but not connected to this worker.'}panel.append(el('h3','Your access'),el('p',localIdentity?`${localIdentity.id} · ${localIdentity.role}. Account provisioning and revocation use scripts/users.py with protected local database access.`:'Re-unlock the workspace to load your access scope.'))};
 
 const existingWorkspaceProcessing = processing;
+async function reviewIncidentWrite(eventId) {
+  const path = 'delivery/workspace/' + eventId + '/conflict';
+  const review = await (await api(path)).json();
+  panel.querySelector('.incident-write-conflict')?.remove();
+  const section = el('section');
+  section.className = 'incident-write-conflict';
+  const note = el('textarea');
+  note.setAttribute('aria-label', 'Incident resolution justification');
+  note.placeholder = 'Explain which version should be kept';
+  const state = el('p');
+  state.setAttribute('role', 'status');
+  const local = el('details');
+  local.open = true;
+  local.append(el('summary', 'Local version ' + review.local.version),
+    el('p', review.local.title + ' · ' + review.local.state + ' · ' + (review.local.department || 'Unassigned')));
+  const cloud = el('details');
+  cloud.open = true;
+  cloud.append(el('summary', 'Supabase version ' + review.remote.version),
+    el('p', review.remote.title + ' · ' + review.remote.state + ' · ' + (review.remote.department || 'Unassigned')));
+  for (const entry of review.remote.history || []) {
+    cloud.append(el('p', entry.state + ' · ' + entry.note));
+  }
+  async function decide(choice) {
+    if (!note.value.trim()) { state.textContent = 'Enter a justification.'; return; }
+    for (const button of section.querySelectorAll('button')) button.disabled = true;
+    try {
+      await api(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action: choice, review_token: review.review_token, note: note.value})});
+      tell(choice === 'keep_cloud' ? 'Cloud version kept. Local incident history is preserved.' : 'Reviewed local state queued for Supabase.');
+      await show('Processing jobs');
+    } catch (error) {
+      state.textContent = error.message;
+      for (const button of section.querySelectorAll('button')) button.disabled = false;
+    }
+  }
+  section.append(el('h3', 'Reconcile incident'), local, cloud,
+    el('p', 'Keeping the cloud version retires queued local edits. Publishing the local state appends a resolution entry to the cloud history.'),
+    note, state, action('Keep cloud version', () => decide('keep_cloud')),
+    action('Queue local state', () => decide('publish_local')),
+    action('Reload versions', () => reviewIncidentWrite(eventId)));
+  panel.append(section);
+  note.focus();
+}
 processing = async () => {
   await existingWorkspaceProcessing();
   const workspace = await (await api('delivery/workspace')).json();
   panel.append(el('h3','Supabase workspace writes'),
     el('p',workspace.enabled?'Incidents, predictions and report summaries are queued for Supabase.':'Supabase delivery is offline. Workspace changes are saved in the local queue.'),
-    table(['Record','State','Attempts','Details'], workspace.events.map(item=>[item.kind,item.state,item.attempts,item.error||''])));
+    table(['Record','State','Attempts','Details','Action'], workspace.events.map(item=>[
+      item.kind,item.state,item.attempts,item.error||'',
+      item.kind==='incident' && item.state==='CONFLICT' && localIdentity?.role==='admin'
+        ? action('Reconcile incident',()=>reviewIncidentWrite(item.id)) : ''
+    ])));
 };
