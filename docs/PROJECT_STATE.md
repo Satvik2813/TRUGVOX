@@ -28,7 +28,10 @@
 - NVIDIA model list for the key returns `moonshotai/kimi-k3.1-pro` (the configured ID). Groq offers `whisper-large-v3`.
 - Live engine run on synthetic complaints (no organizer data): expired paneer with illness → IT16 critical; Hinglish UPI failure → IT27 medium, Digital; cashier abuse → IT04 high, HR; praise → NI01 not actionable; freezer → IT10 high, Store Ops. All evidence quotes verbatim. Calls take 15–105 s; NVIDIA trial returns intermittent HTTP 503, which blocks and retries after 60 s.
 - Live app run in online mode (throwaway workspace): a synthetic WAV call was transcribed by Groq in about 2 s and analysed by Kimi on the transcript (IT10, evidence source generated_transcript); an in-app review was classified IT20 Merchandising. Both completed through the workers after automatic 503 retries.
-- Supabase URL, publishable key, organization ID and hosted portal sign-in are configured. Pending owner step: create Supabase Auth users (owner sets passwords) and a server sign-in session for delivery; Google runtime OAuth for Drive/Sheets.
+- Supabase URL, publishable key, organization ID and hosted portal sign-in are configured. Pending owner step: create Supabase Auth users (owner sets passwords) and a server sign-in session for Supabase delivery.
+- Google: created Cloud project `trugvox-delivery` (Drive and Sheets APIs, External OAuth app in testing mode, owner as only test user) and a Desktop OAuth client. `scripts/google_oauth.py` completed consent; client and refresh token are stored only in `~/.trugvox/online.env` and `~/.trugvox/google-client.json`.
+- Live Google delivery (throwaway workspace, online mode): a staff note image and a call WAV were uploaded to the private TRUGVOX Drive folder; the TRUGVOX_Events tab received both complaints and the Groq transcript; the TRUGVOX_Results tab received both Kimi K3.1 Pro results with recommended actions. `ResultsSheetWorker` now writes results to Sheets without waiting for Supabase, sharing the WorkspaceSync checkpoint so rows are never duplicated.
+- Local accounts for the main workspace (staff-south, agent, five departments, viewer) were provisioned; tokens are only in `~/.trugvox/local-accounts.txt`.
 
 ## Completion pass (2026-12-18)
 

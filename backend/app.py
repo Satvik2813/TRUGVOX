@@ -669,8 +669,11 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     handler = worker.handler
     cloud = handler if isinstance(handler, SupabaseDelivery) else getattr(handler, 'cloud', None)
     google = getattr(handler, 'google', None)
-    results_sheet = google.for_results() if cloud is not None and google is not None else None
+    results_sheet = google.for_results() if google is not None and worker.enabled else None
     workspace_sync = WorkspaceSync(data / 'trugvox.db', cloud if worker.enabled else None, results_sheet=results_sheet)
+    from backend.workspace_sync import ResultsSheetWorker
+    results_worker = ResultsSheetWorker(data / 'trugvox.db', results_sheet)
+    app.state.results_worker = results_worker
     from backend.operations import register
     register(app, db, auth, event, public, data, Intake, submit, workspace_sync)
     register_publication(app, db, auth, workspace_sync)
@@ -749,7 +752,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                     pass
         tasks = []
         if worker.enabled or transcription.enabled:
-            tasks.append(asyncio.create_task(loop((worker, transcription, workspace_sync))))
+            tasks.append(asyncio.create_task(loop((worker, transcription, workspace_sync, results_worker))))
         if inference.enabled:
             tasks.append(asyncio.create_task(loop((inference,))))
         realtime_task = asyncio.create_task(realtime.run()) if realtime.cloud else None

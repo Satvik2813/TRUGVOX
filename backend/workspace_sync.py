@@ -1,5 +1,6 @@
 """Durable Supabase writes for local workspace records."""
 import json
+import sqlite3
 import time
 import uuid
 from datetime import date, datetime, timezone
@@ -73,10 +74,7 @@ class WorkspaceSync:
             if document['kind'] == 'prediction' and self.results_sheet is not None:
                 sheet = self.results_sheet
                 sheet.require_restricted(sheet.spreadsheet)
-                fields = ('issue_type_id', 'severity', 'actionable', 'confidence', 'model_version',
-                          'owner_department', 'policy_floor', 'execution_mode', 'provider')
-                snapshot = {key: document[key] for key in fields if key in document}
-                snapshot.update(id=document['complaint_id'], version=1, prediction_id=document['id'])
+                snapshot = result_snapshot(document)
                 receipt = sheet.step(job['id'], 'prediction_sheet',
                                      lambda: sheet.sheet_event(job['id'], snapshot, 'PREDICTION'))
                 if receipt.get('spreadsheet') != sheet.spreadsheet or receipt.get('tab') != sheet.tab:
@@ -92,6 +90,53 @@ class WorkspaceSync:
         except Exception:
             return self.queue.finish(job, error=True)
         return self.queue.finish(job)
+
+
+RESULT_FIELDS = ('issue_type_id', 'issue_name', 'severity', 'actionable', 'confidence', 'model_version',
+                 'owner_department', 'policy_floor', 'execution_mode', 'provider', 'detected_language', 'recommended_action')
+
+
+def result_snapshot(document):
+    snapshot = {key: document[key] for key in RESULT_FIELDS if key in document}
+    snapshot.update(id=document['complaint_id'], version=1, prediction_id=document['id'])
+    return snapshot
+
+
+class ResultsSheetWorker:
+    """Writes validated model results to the TRUGVOX_Results tab without waiting for Supabase.
+
+    Uses the same delivery job ID and checkpoint step as WorkspaceSync, so a later Supabase
+    delivery of the same prediction reuses the row instead of appending a duplicate.
+    """
+
+    def __init__(self, path, results_sheet):
+        self.path, self.sheet = path, results_sheet
+        self.enabled = results_sheet is not None
+        if self.enabled:
+            with sqlite3.connect(path, timeout=20) as c:
+                c.execute('CREATE TABLE IF NOT EXISTS results_sheet_failures(event_id TEXT PRIMARY KEY, retry_after REAL NOT NULL)')
+
+    def run_once(self):
+        if not self.enabled:
+            return 'DISABLED'
+        with sqlite3.connect(self.path, timeout=20) as c:
+            row = c.execute("""SELECT j.id, j.payload FROM delivery_jobs j
+                WHERE json_extract(j.payload,'$.kind')='prediction'
+                  AND NOT EXISTS (SELECT 1 FROM integration_steps s WHERE s.event_id=j.id AND s.step='prediction_sheet')
+                  AND j.id NOT IN (SELECT event_id FROM results_sheet_failures WHERE retry_after>?)
+                ORDER BY j.rowid LIMIT 1""", (time.time(),)).fetchone()
+        if row is None:
+            return 'IDLE'
+        event_id, document = row[0], json.loads(row[1])
+        try:
+            self.sheet.require_restricted(self.sheet.spreadsheet)
+            self.sheet.step(event_id, 'prediction_sheet',
+                            lambda: self.sheet.sheet_event(event_id, result_snapshot(document), 'PREDICTION'))
+        except Exception:
+            with sqlite3.connect(self.path, timeout=20) as c:
+                c.execute('INSERT OR REPLACE INTO results_sheet_failures VALUES(?,?)', (event_id, time.time() + 60))
+            return 'RETRY'
+        return 'DONE'
 
 
 class RegionalPublication(BaseModel):
