@@ -25,7 +25,7 @@ def test_metadata_and_insights_derive_from_original_records(tmp_path, monkeypatc
     summary = caller.get('/api/v1/insights', headers=admin).json()
     assert summary['total'] == 1 and summary['classified'] == 0
     assert summary['channels']['in_app'] == {'count': 1, 'avg_rating': 2.0, 'rated': 1}
-    assert summary['languages']['scripts'] == {'Devanagari': 1}
+    assert summary['languages']['scripts'] == {'Devanagari': 1} and sum(summary['languages']['estimated'].values()) == 1
     assert [row['actionable'] for row in summary['escalation']] == [0, 0, 0, 0]
     assert summary['regional_top_five'] == {}  # no fabricated issue counts without predictions
 
@@ -44,3 +44,12 @@ def test_dashboard_routes_serve_react_build_with_legacy_fallback(tmp_path):
     assert ('admin-bundle.js' in page) == built
     assert caller.get('/intake/internal').status_code == 200
     assert 'operations.js' in caller.get('/legacy').text
+
+
+def test_language_estimate_covers_the_four_rt05_varieties():
+    from backend.language import estimate
+    assert estimate('Freezer not working, ice cream melted.')[0] == 'English'
+    assert estimate('Bahut der lagi billing mein, sirf ek counter khula tha.')[0] == 'Hinglish'
+    assert estimate('Indha kadai la queue romba neram aachu, counter onnu dhaan open.')[0] == 'Tamil'
+    assert estimate('Counter var khup gardi hoti, ekach counter chalu hota.')[0] == 'Marathi'
+    assert estimate('')[0] == 'Unknown'

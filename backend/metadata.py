@@ -9,6 +9,7 @@ import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+from backend.language import estimate
 from backend.portals import CHANNELS, IST
 
 SCHEMA_VERSION = 1
@@ -60,6 +61,7 @@ def describe(row, stores, mode, image=None, transcript=None, analyzed=False):
         'reporting_region': payload.get('region') or None,
         'rating': payload.get('rating'),
         'declared_language': payload.get('language'),
+        'estimated_language': dict(zip(('variety', 'confidence'), estimate(text))),
         'text': {'characters': len(text), 'words': len(text.split()), 'scripts': _scripts(text),
                  'source': 'transcript' if payload.get('analysis_source') == 'transcript' else 'original'},
         'transcript_available': transcript is not None,

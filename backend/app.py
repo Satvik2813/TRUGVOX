@@ -724,7 +724,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             intelligence_engine = load_local_engine(taxonomy)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             local_checkpoint_failed = True
-    inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy, mode=mode)
+    inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy, mode=mode,
+                                concurrency=int(os.environ.get('TRUGVOX_ANALYSIS_CONCURRENCY', '4') or 4))
     if local_checkpoint_failed:
         inference.gate = 'Local checkpoint or organizer taxonomy failed verification'
     elif online_analysis_failed and not inference.enabled:
@@ -758,7 +759,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
         if worker.enabled or transcription.enabled:
             tasks.append(asyncio.create_task(loop((worker, transcription, workspace_sync, results_worker))))
         if inference.enabled:
-            tasks.append(asyncio.create_task(loop((inference,))))
+            tasks.extend(asyncio.create_task(loop((inference,))) for _ in range(inference.concurrency))
         realtime_task = asyncio.create_task(realtime.run()) if realtime.cloud else None
         try:
             yield

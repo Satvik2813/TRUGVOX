@@ -146,7 +146,7 @@ function EvidenceDialog({id, onClose}) {
       {[['Feedback ID', m.feedback_id], ['Channel', m.channel_id], ['Received (IST)', m.created_at_ist], ['Week starting', m.week_start_ist + ' · ' + m.day_of_week],
         ['Mode', m.execution_mode], ['Source', m.intake_source],
         ['Store', m.store.store_id ? [m.store.store_id, m.store.name, m.store.city, m.store.format, m.store.size_sqft && m.store.size_sqft + ' sq ft'].filter(Boolean).join(' · ') : 'Not identified (' + m.store.selection + ')'],
-        ['Region', m.reporting_region || m.store.region || '—'], ['Rating', m.rating ?? 'Not applicable'], ['Declared language', m.declared_language || 'Not declared'],
+        ['Region', m.reporting_region || m.store.region || '—'], ['Rating', m.rating ?? 'Not applicable'], ['Declared language', m.declared_language || 'Not declared'], ['Estimated language', m.estimated_language ? m.estimated_language.variety + ' (estimate ' + Math.round(m.estimated_language.confidence * 100) + '%)' : '—'],
         ['Script', m.text.scripts.map(s => s.script + ' ' + Math.round(s.share * 100) + '%').join(', ') || '—'],
         ['Length', m.text.words + ' words · ' + m.text.characters + ' characters'],
         ['Evidence', m.evidence.map(e => e.kind + ' ' + e.sha256.slice(0, 12)).join(', ') || 'Text only'],
@@ -584,9 +584,9 @@ function CloudResults() {
 function LanguageView() {
   const state = useLoad('insights');
   return <Loading state={state}>{d => <>
-    <div className="insight-grid">{[['Declared by submitter', d.languages.declared], ['Reported by model', d.languages.detected], ['Writing script of original text', d.languages.scripts]]
+    <div className="insight-grid">{[['Estimated language variety (offline)', d.languages.estimated], ['Reported by model', d.languages.detected], ['Declared by submitter', d.languages.declared]]
       .map(([t, c]) => <section key={t}><h3>{t}</h3><Bars counts={c} /></section>)}</div>
-    <small>Script is computed from Unicode characters and is not a language identification. Model languages appear only after verified analysis.</small>
+    <small>The offline estimate uses common words of English, Hinglish, transliterated Tamil and Marathi; it is a heuristic, not a trained classifier. Online, Kimi also reports a language per record.</small>
   </>}</Loading>;
 }
 function TrendView() {

@@ -14,13 +14,15 @@ MODEL_GATE = 'Verified local checkpoint and official taxonomy required'
 
 
 class InferenceWorker:
-    def __init__(self, db, queue, engine=None, taxonomy=None, *, clock=time.time, mode="offline"):
+    def __init__(self, db, queue, engine=None, taxonomy=None, *, clock=time.time, mode="offline", concurrency=1):
         self.db, self.queue, self.engine, self.clock = db, queue, engine, clock
         self.taxonomy = frozenset(taxonomy or ())
         self.mode = mode
         self.gate = MODEL_GATE
         self.enabled = engine is not None and bool(self.taxonomy)
         self.provider = getattr(engine, 'provider', 'local')
+        # Remote APIs are slow per call; allow a few parallel leases. The local model stays serial.
+        self.concurrency = max(1, int(concurrency)) if self.provider == 'nvidia' else 1
         if self.provider == 'nvidia' and mode != 'online':
             raise ValueError('Cloud analysis is only permitted in online mode')
 
@@ -30,8 +32,9 @@ class InferenceWorker:
             connection.execute('BEGIN IMMEDIATE')
             if cid is not None:
                 require_record(connection, cid)
-            if connection.execute("""SELECT 1 FROM jobs WHERE kind='ANALYSIS'
-                AND status='RUNNING' AND lease_until>? LIMIT 1""", (now,)).fetchone():
+            running = connection.execute("""SELECT count(*) FROM jobs WHERE kind='ANALYSIS'
+                AND status='RUNNING' AND lease_until>?""", (now,)).fetchone()[0]
+            if running >= self.concurrency:
                 return None
             row = connection.execute("""SELECT j.*,c.payload,c.version AS source_version,t.result AS transcript,t.checksum AS transcript_checksum
                 FROM jobs j JOIN complaints c ON c.id=j.complaint_id LEFT JOIN transcripts t ON t.complaint_id=c.id

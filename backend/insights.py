@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from fastapi import Depends, HTTPException, Query
 
 from backend.access import principal
+from backend.language import estimate
 from backend.metadata import _scripts
 from backend.portals import CHANNELS, IST
 
@@ -35,7 +36,7 @@ def register_insights(app, db, auth, stores):
                 latest[p['complaint_id']] = json.loads(p['result'])
         channels = defaultdict(lambda: {'count': 0, 'ratings': []})
         model_sev, review_sev, escalation = Counter(), Counter(), Counter()
-        declared, detected, scripts = Counter(), Counter(), Counter()
+        declared, detected, scripts, estimated = Counter(), Counter(), Counter(), Counter()
         weekly_channel = defaultdict(Counter)
         weekly_issue = defaultdict(Counter)
         region_week_issue = defaultdict(lambda: defaultdict(Counter))
@@ -49,6 +50,7 @@ def register_insights(app, db, auth, stores):
                 channels[channel]['ratings'].append(payload['rating'])
             weekly_channel[week][channel] += 1
             declared[payload.get('language') or 'Not declared'] += 1
+            estimated[estimate(payload.get('text') or '')[0]] += 1
             top = _scripts(payload.get('text') or '')
             scripts[top[0]['script'] if top else 'No text'] += 1
             review = json.loads(row['review']) if row['review'] else None
@@ -95,7 +97,7 @@ def register_insights(app, db, auth, stores):
             'escalation': [{'severity': s, 'policy': ESCALATION[s], 'actionable': escalation[s]} for s in SEVERITIES],
             'escalation_queue': queue[:100],
             'languages': {'declared': dict(declared.most_common()), 'detected': dict(detected.most_common()),
-                          'scripts': dict(scripts.most_common())},
+                          'scripts': dict(scripts.most_common()), 'estimated': dict(estimated.most_common())},
             'trend': [{'week_start': w, 'channels': dict(weekly_channel[w]), 'issues': dict(weekly_issue[w].most_common(10))}
                       for w in recent],
             'regional_top_five': top_five,

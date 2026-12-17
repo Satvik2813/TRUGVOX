@@ -48,14 +48,13 @@ def package(submission, destination, team_id):
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / f'{team_id}_R5.zip'
     with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED) as output:
-        output.writestr('README.md', '# TRUGVOX RT-05\n\nSee [competition setup](FULL_CODE/competition/README.md) '
-                       'and the [local application guide](FULL_CODE/README.md). The organizer pack is supplied separately.\n')
+        output.writestr('README.md', (ROOT / 'competition' / 'SUBMISSION_README.md').read_text(encoding='utf-8'))
         output.write(ROOT / '.gitignore', '.gitignore')
         output.writestr('FULL_CODE/detect.py', ENTRYPOINT)
         output.writestr('FULL_CODE/LAYOUT.md', LAYOUT)
         for name in [*ARTIFACTS, 'detector_cmd.txt']:
             output.write(submission / name, 'submission/' + name)
-        for name in ('README.md', 'requirements.txt', 'requirements.lock'):
+        for name in ('README.md', 'requirements.txt', 'requirements.lock', 'TRUGVOX.cmd'):
             output.write(ROOT / name, 'FULL_CODE/' + name)
         for folder in CODE_FOLDERS:
             for path in sorted((ROOT / folder).iterdir()):

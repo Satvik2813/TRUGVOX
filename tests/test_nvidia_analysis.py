@@ -80,3 +80,18 @@ def test_online_app_stores_kimi_prediction_end_to_end(tmp_path, monkeypatch):
     p = detail['prediction']
     assert p['provider'] == 'nvidia' and p['execution_mode'] == 'online' and p['severity'] == 'medium'
     assert p['evidence'] == [{'start': 11, 'end': 21, 'quote': '25 minutes'}]
+
+
+def test_online_analysis_runs_bounded_parallel_leases(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app import create_app
+    monkeypatch.setenv('TRUGVOX_MODE', 'online')
+    monkeypatch.setenv('TRUGVOX_ANALYSIS_CONCURRENCY', '2')
+    app = create_app(tmp_path, 'operator', intelligence_engine=engine('{}'), taxonomy=TAXONOMY)
+    caller = TestClient(app)
+    for i in range(3):
+        caller.post('/api/v1/customer/online', json={'text': f'Queue took {i} hours', 'rating': 2, 'store': 'unknown'},
+                    headers={'Idempotency-Key': f'par-{i}'})
+    worker = app.state.inference_worker
+    first, second, third = worker.claim(), worker.claim(), worker.claim()
+    assert first and second and third is None and first['id'] != second['id']
