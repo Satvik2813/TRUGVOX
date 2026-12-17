@@ -22,8 +22,8 @@ class InferenceWorker:
         self.enabled = engine is not None and bool(self.taxonomy)
         self.provider = getattr(engine, 'provider', 'local')
         # Remote APIs are slow per call; allow a few parallel leases. The local model stays serial.
-        self.concurrency = max(1, int(concurrency)) if self.provider == 'nvidia' else 1
-        if self.provider == 'nvidia' and mode != 'online':
+        self.concurrency = max(1, int(concurrency)) if self.provider != 'local' else 1
+        if self.provider != 'local' and mode != 'online':
             raise ValueError('Cloud analysis is only permitted in online mode')
 
     def claim(self, cid=None):
@@ -72,11 +72,11 @@ class InferenceWorker:
             with_metadata = getattr(self.engine, 'analyze_feedback', None)
             output = with_metadata(original, payload) if with_metadata else self.engine.analyze(original)
         except ModelUnavailable:
-            status, error, delay = 'BLOCKED', ('Online analysis provider unavailable' if self.provider == 'nvidia'
+            status, error, delay = 'BLOCKED', ('Online analysis provider unavailable' if self.provider != 'local'
                                                else 'Verified local model unavailable'), 60
         except Exception:
             status = 'FAILED' if job['attempts'] >= MAX_ATTEMPTS else 'PENDING'
-            error = 'Online analysis failed' if self.provider == 'nvidia' else 'Local inference failed'
+            error = 'Online analysis failed' if self.provider != 'local' else 'Local inference failed'
             delay = min(300, 5 * 2 ** (job['attempts'] - 1))
         else:
             try:

@@ -702,7 +702,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     from backend.inference_worker import InferenceWorker, register_inference
     local_checkpoint_failed = False
     online_analysis_failed = False
-    if intelligence_engine is None and mode == 'online' and os.environ.get('TRUGVOX_ONLINE_ANALYSIS') == 'nvidia':
+    if intelligence_engine is None and mode == 'online' and os.environ.get('TRUGVOX_ONLINE_ANALYSIS') in ('nvidia', 'openrouter'):
         # Online mode analyzes with NVIDIA Kimi when explicitly enabled; offline never reaches this branch.
         from backend.nvidia_analysis import configured_online_engine
         from backend.taxonomy import read_taxonomy
@@ -729,7 +729,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     if local_checkpoint_failed:
         inference.gate = 'Local checkpoint or organizer taxonomy failed verification'
     elif online_analysis_failed and not inference.enabled:
-        inference.gate = 'Online analysis needs NVIDIA_API_KEY, NVIDIA_FREE_QUOTA_CONFIRMED=1 and the organizer taxonomy'
+        inference.gate = 'Online analysis needs an NVIDIA key or an OpenRouter key (free models only) and the organizer taxonomy'
     register_inference(app, db, auth, inference)
     from backend.departments import register_departments
     register_departments(app, db, auth, event, data)
@@ -783,7 +783,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @app.get('/api/v1/system/integrations', dependencies=[Depends(auth)])
     def integrations():
         return {
-            'mode':mode, 'analysis_provider':('NVIDIA Kimi K3.1 Pro' if inference.provider == 'nvidia' else 'Local checkpoint'),
+            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', '')}.get(inference.provider, 'Local checkpoint'),
             'analysis_configured':inference.enabled, 'analysis_reason':inference.gate if not inference.enabled else None,
             'groq_configured':transcription.enabled, 'supabase_delivery_configured':cloud is not None,
             'google_delivery_configured':bool(worker.enabled and getattr(handler,'google',None)),

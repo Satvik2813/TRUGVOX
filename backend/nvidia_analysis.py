@@ -1,4 +1,4 @@
-"""Online-only analysis through NVIDIA Kimi K3.1 Pro.
+"""Online-only analysis through NVIDIA Kimi K3.1 Pro or a free OpenRouter model.
 
 The model proposes a category, impact and a verbatim evidence quote. Everything that the official
 rules define is applied deterministically here: the issue ID must exist in the organizer taxonomy,
@@ -19,21 +19,35 @@ ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions'
 DEFAULT_MODEL = 'moonshotai/kimi-k3.1-pro'
 MAX_TEXT = 20000
 
+OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
+OPENROUTER_DEFAULT_MODEL = 'z-ai/glm-5.3:free'
+# RT-05 annotation guideline, quoted to the model so its impact judgement follows the official labels.
 SEVERITY_GUIDE = (
-    'critical: actual harm or imminent danger, illness, injury, undeclared allergen, assault or harassment. '
-    'high: serious issue. medium: moderate impact, recurring or costly problem. low: minor or low-impact.'
+    'Impact is judged from the text. critical = actual harm or imminent danger: injury, illness or hospital visit, '
+    'an allergic reaction or an allergen present but not declared on the label, assault or harassment. '
+    'Otherwise: a minor one-off note -> low; repeated (again, every time, for weeks), widespread, costly '
+    '(money lost, wasted trip, spoilt goods) or clearly serious -> medium or high. Failed payments are at least medium. '
+    'Do not under-rate: complaints that mention repetition, money, health, safety or many customers are usually medium or high.'
+)
+ACTIONABLE_GUIDE = (
+    'Actionable = 1 only when all hold: it is a real issue (IT01-IT30, not praise, chatter or spam); it is specific '
+    '(what/where/when details, not a generic rant like "worst store ever"); and it can be routed (the store is known or '
+    'named, or it is an order/app/payment/refund/loyalty issue IT23-IT29). Second-hand chatter, routine staff notes, '
+    'questions and suggestions are NI02; adverts and gibberish are NI03.'
 )
 
 
 class KimiAdapter(OnlineAdapter):
+    provider, endpoint = 'nvidia', ENDPOINT
+
     def __init__(self, client, key, model=DEFAULT_MODEL, *, enabled=False):
         super().__init__(client, enabled=enabled)
         self.headers = {'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
         self.model = model
 
     def complete(self, messages):
-        r = self.request('POST', ENDPOINT, headers=self.headers, json={
-            'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 1200, 'stream': False})
+        r = self.request('POST', self.endpoint, headers=self.headers, json={
+            'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 2000, 'stream': False})
         try:
             content = r.json()['choices'][0]['message']['content']
         except (ValueError, KeyError, IndexError, TypeError):
@@ -41,6 +55,17 @@ class KimiAdapter(OnlineAdapter):
         if not isinstance(content, str):
             raise ProviderError('Analysis response has no message content')
         return content
+
+
+class OpenRouterAdapter(KimiAdapter):
+    """OpenRouter chat completions, restricted to free models (IDs ending in ':free')."""
+    provider, endpoint = 'openrouter', OPENROUTER_ENDPOINT
+
+    def __init__(self, client, key, model=OPENROUTER_DEFAULT_MODEL, *, enabled=False):
+        if not model.endswith(':free'):
+            raise ValueError('Only free OpenRouter models (ending in :free) are allowed')
+        super().__init__(client, key, model, enabled=enabled)
+        self.headers.update({'HTTP-Referer': 'http://127.0.0.1:8000', 'X-Title': 'TRUGVOX'})
 
 
 def _parse(content):
@@ -52,19 +77,18 @@ def _parse(content):
 
 
 class KimiEngine:
-    provider = 'nvidia'
-
     def __init__(self, adapter, taxonomy):
         if not taxonomy:
             raise ValueError('Official taxonomy required')
         self.adapter, self.taxonomy = adapter, taxonomy
+        self.provider = getattr(adapter, 'provider', 'nvidia')
         catalogue = '\n'.join(f"{k} | {v['name']} | floor={v['policy_floor']} | owner={v['department'] or 'None'} | {v['description']}"
                               for k, v in taxonomy.items())
         self.system = (
             'You classify retail customer and staff feedback for Saffron Retail Group. '
             'Use ONLY these official issue types (ID | name | policy floor | owner | description):\n'
-            + catalogue + '\n\nImpact severity guide: ' + SEVERITY_GUIDE +
-            '\nActionable means a real operational issue with specific details that a department can act on. '
+            + catalogue + '\n\nChoose the single best-matching category. Impact severity: ' + SEVERITY_GUIDE +
+            '\n' + ACTIONABLE_GUIDE + ' '
             'Feedback may be in any Indian language or code-mixed; never translate the evidence quote. '
             'Reply with one JSON object only, no prose: {"issue_type_id": str, "impact_severity": "low|medium|high|critical", '
             '"actionable": 0 or 1, "confidence": 0..1, "evidence_quote": exact substring copied from the feedback, '
@@ -73,7 +97,7 @@ class KimiEngine:
 
     @property
     def model_version(self):
-        return 'nvidia:' + self.adapter.model
+        return self.provider + ':' + self.adapter.model
 
     def analyze(self, text):
         return self.analyze_feedback(text, {})
@@ -89,7 +113,7 @@ class KimiEngine:
         except ProviderError as error:
             status = getattr(error, 'status_code', None)
             if status in (401, 403, 404, 429, 500, 502, 503, 504):
-                raise ModelUnavailable(f'NVIDIA analysis unavailable (HTTP {status})') from None
+                raise ModelUnavailable(f'{self.provider} analysis unavailable (HTTP {status})') from None
             raise
         data = _parse(content)
         issue = str(data.get('issue_type_id', '')).strip().upper()
@@ -119,9 +143,18 @@ class KimiEngine:
 
 
 def configured_online_engine(mode, taxonomy):
-    """Return a Kimi engine only when every explicit online opt-in is present; otherwise None."""
-    if mode != 'online' or os.environ.get('TRUGVOX_ONLINE_ANALYSIS') != 'nvidia':
+    """Return an online engine only when every explicit online opt-in is present; otherwise None."""
+    choice = os.environ.get('TRUGVOX_ONLINE_ANALYSIS')
+    if mode != 'online' or choice not in ('nvidia', 'openrouter') or not taxonomy:
         return None
+    if choice == 'openrouter':
+        if not os.environ.get('OPENROUTER_API_KEY'):
+            return None
+        import httpx
+        client = httpx.Client(timeout=120, follow_redirects=False)
+        adapter = OpenRouterAdapter(client, os.environ['OPENROUTER_API_KEY'],
+                                    os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True)
+        return KimiEngine(adapter, taxonomy)
     if os.environ.get('NVIDIA_FREE_QUOTA_CONFIRMED') != '1' or not os.environ.get('NVIDIA_API_KEY') or not taxonomy:
         return None
     import httpx

@@ -72,7 +72,7 @@ def readiness():
     model = (DATA / 'competition' / 'public-baseline' / 'rt05-local-model.json').exists()
     return {
         'offline': [('Official store list and taxonomy', pack), ('Verified local model', model), ('No internet needed', True)],
-        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('NVIDIA Kimi K3.1 Pro key', 'NVIDIA_API_KEY' in secrets),
+        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('AI analysis key (OpenRouter free models or NVIDIA Kimi)', bool({'OPENROUTER_API_KEY', 'NVIDIA_API_KEY'} & secrets)),
                    ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets),
                    ('Google Drive and Sheets', 'GOOGLE_REFRESH_TOKEN' in secrets)],
     }
@@ -104,7 +104,7 @@ main{{max-width:860px;width:100%}}h1{{font-size:30px;margin:6px 0}}small{{color:
 <p>The same dashboard works in both modes. Offline keeps everything on this computer; Online uses your connected cloud services.</p>
 <div class="grid">
 {card('offline', 'Offline mode', 'SQLite, local files and the verified local model. Used for official ZENITH evaluation.', ready['offline'])}
-{card('online', 'Online mode', 'Supabase, Google Drive and Sheets, Groq speech-to-text and NVIDIA Kimi K3.1 Pro analysis.', ready['online'])}
+{card('online', 'Online mode', 'Supabase, Google Drive and Sheets, Groq speech-to-text and cloud AI analysis (free OpenRouter model or NVIDIA Kimi).', ready['online'])}
 </div><p id="status">{"Currently running: " + current + " mode · <a href='" + APP_URL + "/'>open dashboard</a>" if current else "No mode running yet."}</p>
 </main></body></html>'''
 

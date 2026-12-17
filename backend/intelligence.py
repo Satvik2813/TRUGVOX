@@ -14,7 +14,7 @@ class Prediction(BaseModel):
     confidence: float = Field(ge=0, le=1)
     model_version: str = Field(min_length=1)
     evidence: list[Evidence] = Field(min_length=1)
-    provider: Literal['local', 'nvidia'] = 'local'
+    provider: Literal['local', 'nvidia', 'openrouter'] = 'local'
     execution_mode: Literal['offline', 'online'] = 'offline'
     detected_language: str | None = Field(default=None, max_length=100)
     normalized_english: str | None = Field(default=None, max_length=20000)

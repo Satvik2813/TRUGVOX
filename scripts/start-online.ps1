@@ -11,6 +11,8 @@ foreach ($line in Get-Content -LiteralPath $secrets) {
 }
 $env:TRUGVOX_MODE = 'online'
 if ($env:GROQ_API_KEY -and -not $env:TRUGVOX_TRANSCRIPTION_ENABLED) { $env:TRUGVOX_TRANSCRIPTION_ENABLED = '1' }
+# Analysis provider: a free OpenRouter model when its key is present, otherwise NVIDIA Kimi.
+if ($env:OPENROUTER_API_KEY -and -not $env:TRUGVOX_ONLINE_ANALYSIS) { $env:TRUGVOX_ONLINE_ANALYSIS = 'openrouter' }
 if ($env:NVIDIA_API_KEY -and -not $env:TRUGVOX_ONLINE_ANALYSIS) { $env:TRUGVOX_ONLINE_ANALYSIS = 'nvidia' }
 # Owner confirmed 2026-12-18: Groq free tier and NVIDIA Build trial keys (no paid usage).
 if (-not $env:GROQ_FREE_QUOTA_CONFIRMED) { $env:GROQ_FREE_QUOTA_CONFIRMED = '1' }

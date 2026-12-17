@@ -95,3 +95,26 @@ def test_online_analysis_runs_bounded_parallel_leases(tmp_path, monkeypatch):
     worker = app.state.inference_worker
     first, second, third = worker.claim(), worker.claim(), worker.claim()
     assert first and second and third is None and first['id'] != second['id']
+
+
+def test_openrouter_accepts_only_free_models(monkeypatch):
+    from backend.nvidia_analysis import OpenRouterAdapter, OPENROUTER_ENDPOINT
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    with pytest.raises(ValueError):
+        OpenRouterAdapter(client, 'k', 'openai/gpt-5', enabled=True)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={'choices': [{'message': {'content':
+            '{"issue_type_id":"IT01","impact_severity":"low","actionable":1,"evidence_quote":"queue"}'}}]})
+    adapter = OpenRouterAdapter(httpx.Client(transport=httpx.MockTransport(handler)), 'k', 'z-ai/glm-5.3:free', enabled=True)
+    result = KimiEngine(adapter, TAXONOMY).analyze('long queue today')
+    assert str(seen[0].url) == OPENROUTER_ENDPOINT and json.loads(seen[0].content)['model'] == 'z-ai/glm-5.3:free'
+    assert result['model_version'] == 'openrouter:z-ai/glm-5.3:free'
+    monkeypatch.setenv('TRUGVOX_ONLINE_ANALYSIS', 'openrouter')
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'k')
+    monkeypatch.setenv('OPENROUTER_MODEL', 'anthropic/claude-paid')
+    with pytest.raises(ValueError):
+        configured_online_engine('online', TAXONOMY)
+    assert configured_online_engine('offline', TAXONOMY) is None

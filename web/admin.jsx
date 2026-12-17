@@ -157,7 +157,7 @@ function EvidenceDialog({id, onClose}) {
       {row.transcript.segments?.length > 0 && <details><summary>Timestamped segments</summary><pre>{JSON.stringify(row.transcript.segments, null, 2)}</pre></details>}
     </section>}
     {row.staff_image && <Act onClick={() => download('complaints/' + id + '/image', 'staff-evidence.' + (row.staff_image.mime === 'image/png' ? 'png' : 'jpg'))}>Download staff image evidence</Act>}
-    {prediction && <section><h3>{prediction.provider === 'nvidia' ? 'NVIDIA prediction' : 'Local prediction'}</h3>
+    {prediction && <section><h3>{({nvidia: 'NVIDIA Kimi prediction', openrouter: 'OpenRouter prediction'})[prediction.provider] || 'Local prediction'}</h3>
       <p>{[prediction.issue_type_id, prediction.issue_name, prediction.severity, prediction.policy_floor && 'Policy floor ' + prediction.policy_floor,
         prediction.owner_department, prediction.detected_language, prediction.actionable ? 'Actionable' : 'Not actionable', prediction.model_version].filter(Boolean).join(' / ')}</p>
       {prediction.evidence_source === 'generated_transcript' && <p>Evidence offsets refer to the generated call transcript.</p>}
@@ -826,7 +826,7 @@ function Settings() {
   return <Loading state={state}>{i => {
     const status = ready => ready ? 'Configured' : i.mode === 'offline' ? 'Offline' : 'Awaiting configuration';
     return <>
-      <h3>Execution mode</h3><p>{i.mode === 'offline' ? 'Offline · SQLite, local evidence and the local model. No cloud requests.' : 'Online · Supabase, Google, Groq transcription and NVIDIA Kimi analysis when configured.'}</p>
+      <h3>Execution mode</h3><p>{i.mode === 'offline' ? 'Offline · SQLite, local evidence and the local model. No cloud requests.' : 'Online · Supabase, Google, Groq transcription and cloud analysis (NVIDIA Kimi or a free OpenRouter model) when configured.'}</p>
       <Table headers={['Service', 'Status']} rows={[[i.analysis_provider, i.analysis_configured ? 'Configured' : i.analysis_reason], ['Groq transcription', status(i.groq_configured)],
         ['Supabase delivery', status(i.supabase_delivery_configured)], ['Google Drive and Sheets', status(i.google_delivery_configured)], ['Realtime', i.realtime_status]]} />
       <h3>Your access</h3><p>{identity.id} · {identity.role} · Regions: {identity.regions.join(', ') || 'all'} · Stores: {identity.stores.join(', ') || 'all'} · HR: {identity.hr_access ? 'authorized' : 'restricted'}</p>
@@ -904,7 +904,7 @@ function Workspace({token, identity, health, lock}) {
   const [eyebrow, heading, description] = PAGES[route.view];
   const View = VIEWS[route.view];
   const online = health?.mode === 'online';
-  const model = online && health?.analysis_provider === 'nvidia' ? 'NVIDIA Kimi K3.1 Pro' : 'Local model';
+  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model'})[health?.analysis_provider] || 'Local model' : 'Local model';
   return <App.Provider value={ctx}>
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">
