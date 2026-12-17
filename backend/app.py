@@ -388,6 +388,9 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     def channels_style():
         return FileResponse(ROOT/'web'/'channels.css',media_type='text/css')
 
+    launcher = os.environ.get('TRUGVOX_LAUNCHER_URL', '')
+    launcher_url = launcher if launcher.startswith(('http://127.0.0.1:', 'http://localhost:')) else None
+
     @app.get('/api/v1/health')
     def health():
         return {'status': 'ok', 'mode': mode, 'analysis_provider': inference.provider,
@@ -395,7 +398,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                 'transcription': 'GROQ_CONFIGURED' if transcription.enabled else 'UNAVAILABLE',
                 'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
                 'reason': 'Analysis worker configured' if inference.enabled else inference.gate,
-                'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED'}
+                'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED',
+                'launcher_url': launcher_url}
 
     @app.post('/api/v1/complaints', dependencies=[Depends(auth)], status_code=201)
     def submit(body: Intake, idempotency_key: str = Header(min_length=1, max_length=200)):

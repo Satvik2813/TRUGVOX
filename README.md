@@ -40,3 +40,7 @@ The intake portals, Department Portal and admin dashboard are React. Build them 
 ## Online mode
 
 Put runtime secrets in `~/.trugvox/online.env` (KEY=VALUE, never in Git): `GROQ_API_KEY`, `NVIDIA_API_KEY`, and optionally `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TRUGVOX_ORGANIZATION_ID`, `TRUGVOX_SUPABASE_PORTAL_AUTH=1`. Then run `scripts/start-online.ps1`. `scripts/start.ps1` stays fully offline.
+
+## Desktop launcher
+
+TRUGVOX runs as local software, not a deployed website. Double-click `TRUGVOX.cmd` (or the TRUGVOX desktop shortcut). It opens a mode chooser at http://127.0.0.1:8765: choose **Offline** (SQLite, local files, local model, no cloud calls) or **Online** (Supabase, Google Drive/Sheets, Groq, NVIDIA Kimi). The dashboard then opens at http://127.0.0.1:8000. Use **Switch mode** in the dashboard to return to the chooser; closing the launcher window stops TRUGVOX.

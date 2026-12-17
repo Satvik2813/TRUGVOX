@@ -22,6 +22,10 @@
 - `scripts/start.ps1` now sets the store master and taxonomy from the checksum-verified organizer pack under `~/.trugvox/organizer`, so the portals list all 60 official stores. The provisional model stays disabled in the main workspace.
 - Verified: 89 tests pass; all new views were exercised in the browser against a throwaway workspace with two fixture submissions.
 
+## Desktop launcher (2026-12-18)
+
+- Owner decision: no public deployment; TRUGVOX runs like desktop software. `TRUGVOX.cmd` (and a desktop shortcut) starts `scripts/launcher.py`, which opens a mode chooser at 127.0.0.1:8765 showing readiness for each mode, then starts the backend on 127.0.0.1:8000 through `start.ps1` (offline) or `start-online.ps1` (online). Online-only variables are stripped from the offline backend environment. The dashboard and its sign-in page show the running mode and a Switch mode link. Verified: offline start (local model, no cloud), switch to online (Kimi, Groq, Supabase, Google), and cross-site POSTs rejected (403).
+
 ## Live online acceptance (2026-12-18)
 
 - Owner supplied Groq and NVIDIA keys; stored only in `~/.trugvox/online.env` (owner-only, outside Git). `scripts/start-online.ps1` loads that file and starts online mode with Groq transcription and NVIDIA Kimi analysis; `TRUGVOX_PORT` and `TRUGVOX_DATA` override port and workspace.

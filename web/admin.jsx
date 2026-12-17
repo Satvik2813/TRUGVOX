@@ -924,6 +924,7 @@ function Workspace({token, identity, health, lock}) {
     </aside>
     <header className="app-topbar"><div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{route.view}</strong></div>
       <div className="top-actions"><span className="connection-label"><span className="status-dot" />{online ? 'Online connection' : 'Local connection'}</span>
+        {health?.launcher_url && <a className="mode-switch" href={health.launcher_url} title="Choose Online or Offline mode">⇄ Switch mode</a>}
         <button type="button" title="Toggle color theme" aria-label="Toggle color theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>☼</button></div></header>
     <div className="context-strip"><strong>◇  {online ? 'ONLINE MODE' : 'OFFLINE MODE'}</strong><span>{online ? 'Supabase, Google Drive/Sheets, Groq transcription and NVIDIA analysis' : 'SQLite, local files and the local model · no cloud requests'}</span></div>
     <div className="context-strip model-strip"><strong>{model + (health?.inference === 'CONFIGURED' ? ' configured' : ' unavailable')}</strong><span>{health?.reason}</span></div>
@@ -945,6 +946,14 @@ function Workspace({token, identity, health, lock}) {
   </App.Provider>;
 }
 
+function LoginMode() {
+  const [health, setHealth] = useState(null);
+  useEffect(() => { fetch('/api/v1/health').then(r => r.json()).then(setHealth).catch(() => {}); }, []);
+  if (!health) return null;
+  return <p>Running in <strong>{health.mode === 'online' ? 'Online' : 'Offline'} mode</strong>
+    {health.launcher_url && <> · <a href={health.launcher_url}>Switch mode</a></>}</p>;
+}
+
 function Login({onUnlock, message}) {
   const [status, setStatus] = useState(message || '');
   const [busy, setBusy] = useState(false);
@@ -960,6 +969,7 @@ function Login({onUnlock, message}) {
       <button className="primary" disabled={busy}>Unlock workspace</button>
     </form>
       <p>The token stays in memory for this browser session. Your token determines your role, store/region scopes and HR permission.</p>
+      <LoginMode />
       <p><a href="/departments">Open the Department Portal</a> · <a href="/feedback/online">Online review portal</a> · <a href="/feedback/in-app">In-app feedback portal</a></p>
       <p role="status">{status}</p></section>
   </main>;
