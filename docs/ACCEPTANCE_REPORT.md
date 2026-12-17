@@ -1,5 +1,7 @@
 # Acceptance report — 2026-12-16
 
+Automated local inference verification passed 64 Python tests and the PostgreSQL migration harness. Fixtures exercised analysis after application restart, the missing taxonomy gate, invalid taxonomy and evidence, temporary model unavailability, retry backoff, expired lease recovery, and preservation of human reviews and original text. The production launcher remains gated on verified artifacts. The local dashboard health endpoint and updated assets were checked after restart.
+
 Incident reconciliation verification passed 59 Python tests and the four-migration PGlite harness. Tests exercised administrator scope and HR access, both resolution choices, stale versions, later local edits, receipt replay, and intact cloud history. The restarted dashboard returned healthy in offline mode and served the incident reconciliation controls. Supabase HTTP was mocked.
 
 Workspace write verification passed 56 Python tests and the three-migration PGlite harness. The tests covered durable incident history, validated prediction queueing, aggregate report publication, provider receipt replay, scopes and version conflicts. The restarted dashboard served the updated workspace queue panel and returned a healthy offline response. Hosted writes await an authorized Supabase project and credentials.

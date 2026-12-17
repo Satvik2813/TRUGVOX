@@ -7,8 +7,7 @@ from datetime import date, datetime, timezone
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.access import principal, require_record
-from backend.intelligence import ModelUnavailable, Prediction
+from backend.access import principal
 from backend.queue import DurableQueue
 from backend.transports import ConflictError
 
@@ -85,33 +84,7 @@ class RegionalPublication(BaseModel):
     period_end: date
 
 
-def register_publication(app, db, auth, sync, engine, taxonomy):
-    @app.post('/api/v1/complaints/{cid}/predict', dependencies=[Depends(auth)])
-    def predict(cid: str):
-        with db() as c:
-            require_record(c, cid)
-            original = json.loads(c.execute('SELECT payload FROM complaints WHERE id=?', (cid,)).fetchone()[0])['text']
-        if engine is None or not taxonomy:
-            raise HTTPException(503, 'Verified local checkpoint and official taxonomy required')
-        try:
-            prediction = Prediction.model_validate(engine.analyze(original)).validate_against(original, taxonomy)
-        except ModelUnavailable as exc:
-            raise HTTPException(503, 'Verified local model unavailable') from exc
-        except ValueError as exc:
-            raise HTTPException(422, 'Prediction failed taxonomy or evidence validation') from exc
-        encoded = json.dumps(prediction.model_dump(), sort_keys=True)
-        with db() as c:
-            c.execute('BEGIN IMMEDIATE')
-            require_record(c, cid)
-            existing = c.execute('SELECT id FROM local_predictions WHERE complaint_id=? AND result=?', (cid, encoded)).fetchone()
-            pid = existing[0] if existing else str(uuid.uuid4())
-            if not existing:
-                c.execute('INSERT INTO local_predictions VALUES(?,?,?,?)', (pid, cid, encoded, time.time()))
-                sync.queue.put('prediction:'+pid,
-                               {**prediction.model_dump(), 'kind':'prediction', 'id':pid, 'complaint_id':cid}, c)
-                c.execute("UPDATE jobs SET status='DONE',error=NULL WHERE complaint_id=? AND kind='ANALYSIS'", (cid,))
-        return {'id': pid, 'prediction': prediction}
-
+def register_publication(app, db, auth, sync):
     @app.post('/api/v1/reports/regional/publications', dependencies=[Depends(auth)], status_code=201)
     def publish_report(body: RegionalPublication):
         user = principal.get()

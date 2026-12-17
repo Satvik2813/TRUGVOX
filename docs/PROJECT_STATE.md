@@ -10,7 +10,7 @@
 
 ## IN PROGRESS
 
-- M1/M2 foundation and offline slice. Contract for model outputs exists; inference unavailable.
+- M1/M2 foundation and offline slice. The automated local inference worker is fixture-tested. Production inference awaits a verified checkpoint and official taxonomy.
 
 ## BLOCKED
 
@@ -37,7 +37,14 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Model acquisition and training, automated inference, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Verified model acquisition and training, production model and official taxonomy wiring, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+
+## Automated local inference
+
+- The application starts the analysis worker when trusted launch code supplies both the verified local engine and official taxonomy through `create_app`. The default launcher has neither. Without both, complaints stay queued and the worker stays disabled.
+- The worker analyzes original complaint text, validates the issue ID and evidence offsets, then atomically stores the prediction, audit entry, delivery event and completed job status. The manual prediction endpoint uses the same job and returns the saved result when available.
+- SQLite leases recover interrupted work. Transient engine failures retry up to five attempts with backoff. Temporary model unavailability blocks with a delayed recheck, and invalid taxonomy or evidence sends the result to review without publication.
+- Prediction results appear as separate evidence in the dashboard. The worker preserves human reviews, transcripts and complaint versions. Fixture runs exercise the application lifespan and persistence, without cloud AI or production model artifacts.
 
 ## Administrator incident reconciliation
 

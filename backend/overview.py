@@ -13,6 +13,8 @@ def register_overview(app, db, auth):
                         and (not store or json.loads(r['payload'])['store_id'] == store)]
             ids = {r['id'] for r in selected}
             incidents = [dict(r) for r in c.execute('SELECT * FROM visible_incidents ORDER BY updated DESC') if r['complaint_id'] in ids]
+            classified = sum(row[0] in ids for row in c.execute(
+                'SELECT DISTINCT p.complaint_id FROM local_predictions p JOIN visible_complaints c ON c.id=p.complaint_id'))
         channels, days, severity, departments = Counter(), Counter(), Counter(), Counter()
         for row in selected:
             p = json.loads(row['payload'])
@@ -24,7 +26,7 @@ def register_overview(app, db, auth):
         open_incidents = [r for r in incidents if r['state'] not in ('RESOLVED', 'DISMISSED')]
         for r in open_incidents:
             departments[r['department']] += 1
-        return {'total': len(selected), 'reviewed': sum(r['review'] is not None for r in selected),
+        return {'total': len(selected), 'reviewed': sum(r['review'] is not None for r in selected), 'classified': classified,
                 'open_incidents': len(open_incidents), 'stores': len({json.loads(r['payload'])['store_id'] for r in selected}),
                 'reviewed_high_critical': severity['high'] + severity['critical'], 'channels': dict(channels),
                 'activity': [{'date': k, 'count': v} for k, v in sorted(days.items())], 'severity': dict(severity),

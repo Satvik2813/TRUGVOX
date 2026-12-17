@@ -177,8 +177,10 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
 
     @app.get('/api/v1/health')
     def health():
-        return {'status': 'ok', 'mode': 'offline', 'inference': 'UNAVAILABLE',
-                'reason': 'No verified local model installed', 'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED'}
+        return {'status': 'ok', 'mode': 'offline',
+                'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
+                'reason': 'Local analysis worker configured' if inference.enabled else MODEL_GATE,
+                'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED'}
 
     @app.post('/api/v1/complaints', dependencies=[Depends(auth)], status_code=201)
     def submit(body: Intake, idempotency_key: str = Header(min_length=1, max_length=200)):
@@ -198,7 +200,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             cid = str(uuid.uuid4())
             c.execute('INSERT INTO complaints(id,idempotency,payload,status,created) VALUES(?,?,?,?,?)',
                       (cid, idempotency_key, payload, 'ANALYSIS_PENDING', time.time()))
-            event(c, cid, 'STORED', {'inference': 'UNAVAILABLE'})
+            event(c, cid, 'STORED', {'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE'})
             c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,1)', (str(uuid.uuid4()), cid))
             return public(c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone())
 
@@ -277,7 +279,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             reviewed = c.execute('SELECT count(*) FROM visible_complaints WHERE review IS NOT NULL').fetchone()[0]
             classified = c.execute('''SELECT count(DISTINCT p.complaint_id) FROM local_predictions p
                 JOIN visible_complaints c ON c.id=p.complaint_id''').fetchone()[0]
-            return {'total': total, 'reviewed': reviewed, 'classified': classified, 'inference': 'CONFIGURED' if intelligence_engine and taxonomy else 'UNAVAILABLE',
+            return {'total': total, 'reviewed': reviewed, 'classified': classified, 'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
                     'pending_sync': c.execute("SELECT count(*) FROM visible_outbox WHERE status='PENDING'").fetchone()[0]}
 
     @app.get('/api/v1/sync', dependencies=[Depends(auth)])
@@ -306,13 +308,17 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     workspace_sync = WorkspaceSync(data / 'trugvox.db', cloud if worker.enabled else None)
     from backend.operations import register
     register(app, db, auth, event, public, data, Intake, submit, workspace_sync)
-    register_publication(app, db, auth, workspace_sync, intelligence_engine, taxonomy)
+    register_publication(app, db, auth, workspace_sync)
     from backend.exports import register_exports
     register_exports(app, db, auth)
     from backend.overview import register_overview
     register_overview(app, db, auth)
     from backend.transcription import configured_transcription
     transcription=configured_transcription(data / 'trugvox.db')
+    from backend.inference_worker import InferenceWorker, MODEL_GATE, register_inference
+    inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy)
+    register_inference(app, db, auth, inference)
+    app.state.inference_worker = inference
     app.state.delivery_worker = worker
     app.state.transcription_worker=transcription
     app.state.workspace_sync = workspace_sync
@@ -322,9 +328,9 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @asynccontextmanager
     async def delivery_lifespan(app):
         stop = asyncio.Event()
-        async def loop():
+        async def loop(engines):
             while not stop.is_set():
-                for engine in (worker,transcription,workspace_sync):
+                for engine in engines:
                     try:
                         await asyncio.to_thread(engine.run_once)
                     except Exception:
@@ -334,7 +340,11 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                     await asyncio.wait_for(stop.wait(), timeout=2)
                 except TimeoutError:
                     pass
-        task = asyncio.create_task(loop()) if worker.enabled or transcription.enabled else None
+        tasks = []
+        if worker.enabled or transcription.enabled:
+            tasks.append(asyncio.create_task(loop((worker, transcription, workspace_sync))))
+        if inference.enabled:
+            tasks.append(asyncio.create_task(loop((inference,))))
         realtime_task = asyncio.create_task(realtime.run()) if realtime.cloud else None
         try:
             yield
@@ -343,8 +353,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             if realtime_task:
                 realtime_task.cancel()
                 await asyncio.gather(realtime_task, return_exceptions=True)
-            if task:
-                await task
+            await asyncio.gather(*tasks)
             if hasattr(worker, 'client'):
                 worker.client.close()
             if hasattr(transcription,'client'):transcription.client.close()
