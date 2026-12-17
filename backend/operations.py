@@ -59,14 +59,14 @@ def register(app, db, auth, event, public, data, intake_model, submit, workspace
             workspace_sync.incident(c, row['id'])
 
     @app.get('/api/v1/search', dependencies=[Depends(auth)])
-    def search(q: str = '', store: str = '', region: str = '', review: str = '', offset: int = 0, limit: int = 100):
+    def search(q: str = '', store: str = '', region: str = '', review: str = '', channel: Literal['','online','in_app','staff','call_centre'] = '', offset: int = 0, limit: int = 100):
         if offset < 0 or not 1 <= limit <= 500:
             raise HTTPException(422, 'Invalid pagination')
         clauses, args = [], []
         if q:
             clauses.append("instr(lower(json_extract(payload,'$.text')), lower(?)) > 0")
             args.append(q)
-        for field, value in [('store_id', store), ('region', region)]:
+        for field, value in [('store_id', store), ('region', region), ('channel', channel)]:
             if value:
                 clauses.append(f"json_extract(payload,'$.{field}')=?")
                 args.append(value)
@@ -77,7 +77,8 @@ def register(app, db, auth, event, public, data, intake_model, submit, workspace
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with db() as c:
             total = c.execute('SELECT count(*) FROM visible_complaints' + where, args).fetchone()[0]
-            rows = c.execute('SELECT * FROM visible_complaints' + where + ' ORDER BY created DESC LIMIT ? OFFSET ?', [*args, limit, offset])
+            rows = c.execute('SELECT *, EXISTS(SELECT 1 FROM local_predictions p WHERE p.complaint_id=visible_complaints.id) AS analyzed '
+                             'FROM visible_complaints' + where + ' ORDER BY created DESC LIMIT ? OFFSET ?', [*args, limit, offset])
             return {'total': total, 'items': [public(r) for r in rows], 'offset': offset}
 
     @app.get('/api/v1/operations/analytics', dependencies=[Depends(auth)])

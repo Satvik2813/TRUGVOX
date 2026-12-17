@@ -2,7 +2,11 @@
 import json
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Literal
 from fastapi import HTTPException
+
+Department = Literal['Store Ops', 'HR', 'Supply Chain', 'Merchandising', 'Digital']
+
 
 @dataclass(frozen=True)
 class Principal:
@@ -11,6 +15,8 @@ class Principal:
     regions: tuple = ()
     stores: tuple = ()
     hr_access: bool = False
+    intake_portal: str | None = None
+    department: Department | None = None
 
 principal = ContextVar('local_principal', default=None)
 
@@ -36,14 +42,18 @@ def require_record(c, cid):
     if not c.execute('SELECT 1 FROM visible_complaints WHERE id=?', (cid,)).fetchone():
         raise HTTPException(404, 'Complaint not found')
 
-def scope_connection(c):
+def scope_connection(c, *, offline=True):
+    c.create_function('scope_offline', 0, lambda: int(offline))
     c.create_function('scope_allows', 2, lambda payload, review: int(allowed(payload, review)))
     c.create_function('scope_hr', 0, lambda: int(principal.get() is None or principal.get().hr_access))
     c.executescript('''
       CREATE TEMP VIEW visible_complaints AS SELECT * FROM main.complaints c
-      WHERE scope_allows(c.payload,c.review)=1 AND (scope_hr()=1 OR NOT EXISTS(
+      WHERE scope_allows(c.payload,c.review)=1
+      AND (scope_offline()=1 OR json_extract(c.payload,'$.intake_source') IS NOT 'organizer_csv')
+      AND (scope_hr()=1 OR (NOT EXISTS(
+        SELECT 1 FROM main.prediction_hr_restrictions h WHERE h.complaint_id=c.id) AND NOT EXISTS(
         SELECT 1 FROM main.incidents i WHERE i.complaint_id=c.id AND (i.department='HR' OR EXISTS (
-          SELECT 1 FROM main.incident_events e WHERE e.incident_id=i.id AND e.department='HR'))));
+          SELECT 1 FROM main.incident_events e WHERE e.incident_id=i.id AND e.department='HR')))));
       CREATE TEMP VIEW visible_incidents AS SELECT * FROM main.incidents
         WHERE complaint_id IN (SELECT id FROM visible_complaints);
       CREATE TEMP VIEW visible_jobs AS SELECT rowid AS rowid,* FROM main.jobs

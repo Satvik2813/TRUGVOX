@@ -1,0 +1,12 @@
+.department-workspace { display: grid; gap: 1rem; }
+.department-filters, .department-pagination, .department-media { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.department-filters label { display: grid; gap: .35rem; }
+.department-workspace article, .department-case { padding: 1rem; border: 1px solid var(--line, #cfdae7); border-radius: .55rem; }
+.department-workspace article h3, .department-case h3 { margin: 0 0 .5rem; }
+.department-case { display: grid; gap: .75rem; }
+.department-case p { margin: 0; overflow-wrap: anywhere; }
+.department-original { white-space: pre-wrap; }
+.department-list { display: grid; gap: .6rem; }
+.department-list article { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; }
+.department-case form { margin-top: .25rem; }
+#department-page { max-width: 62rem; }

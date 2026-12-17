@@ -14,10 +14,15 @@ MODEL_GATE = 'Verified local checkpoint and official taxonomy required'
 
 
 class InferenceWorker:
-    def __init__(self, db, queue, engine=None, taxonomy=None, *, clock=time.time):
+    def __init__(self, db, queue, engine=None, taxonomy=None, *, clock=time.time, mode="offline"):
         self.db, self.queue, self.engine, self.clock = db, queue, engine, clock
         self.taxonomy = frozenset(taxonomy or ())
+        self.mode = mode
+        self.gate = MODEL_GATE
         self.enabled = engine is not None and bool(self.taxonomy)
+        self.provider = getattr(engine, 'provider', 'local')
+        if self.provider == 'nvidia' and mode != 'online':
+            raise ValueError('Cloud analysis is only permitted in online mode')
 
     def claim(self, cid=None):
         now = self.clock()
@@ -28,16 +33,19 @@ class InferenceWorker:
             if connection.execute("""SELECT 1 FROM jobs WHERE kind='ANALYSIS'
                 AND status='RUNNING' AND lease_until>? LIMIT 1""", (now,)).fetchone():
                 return None
-            row = connection.execute("""SELECT j.*,c.payload FROM jobs j JOIN complaints c ON c.id=j.complaint_id
+            row = connection.execute("""SELECT j.*,c.payload,c.version AS source_version,t.result AS transcript,t.checksum AS transcript_checksum
+                FROM jobs j JOIN complaints c ON c.id=j.complaint_id LEFT JOIN transcripts t ON t.complaint_id=c.id
                 WHERE j.kind='ANALYSIS' AND (? IS NULL OR j.complaint_id=?)
+                  AND (?='offline' OR json_extract(c.payload,'$.intake_source') IS NOT 'organizer_csv')
+                  AND (json_extract(c.payload,'$.analysis_source') IS NOT 'transcript' OR t.result IS NOT NULL)
                   AND ((j.status IN ('BLOCKED','PENDING') AND j.next_attempt<=?)
                     OR (j.status='RUNNING' AND j.lease_until<=?))
-                ORDER BY j.rowid LIMIT 1""", (cid, cid, now, now)).fetchone()
+                ORDER BY j.rowid LIMIT 1""", (cid, cid, self.mode, now, now)).fetchone()
             if row is None:
                 return None
             if row['attempts'] >= MAX_ATTEMPTS:
                 connection.execute("""UPDATE jobs SET status='FAILED',error=?,lease_token=NULL,lease_until=0
-                    WHERE id=?""", ('Local inference retry limit reached', row['id']))
+                    WHERE id=?""", ('Analysis retry limit reached', row['id']))
                 self._audit(connection, row['complaint_id'], 'FAILED', row['id'], now)
                 return None
             lease = str(uuid.uuid4())
@@ -55,18 +63,23 @@ class InferenceWorker:
         prediction = None
         status, error, delay = 'DONE', None, 0
         try:
-            original = json.loads(job['payload'])['text']
-            output = self.engine.analyze(original)
+            payload = json.loads(job['payload'])
+            from_transcript = payload.get('analysis_source') == 'transcript'
+            original = json.loads(job['transcript'])['text'] if from_transcript else payload['text']
+            with_metadata = getattr(self.engine, 'analyze_feedback', None)
+            output = with_metadata(original, payload) if with_metadata else self.engine.analyze(original)
         except ModelUnavailable:
-            status, error, delay = 'BLOCKED', 'Verified local model unavailable', 60
+            status, error, delay = 'BLOCKED', ('Online analysis provider unavailable' if self.provider == 'nvidia'
+                                               else 'Verified local model unavailable'), 60
         except Exception:
             status = 'FAILED' if job['attempts'] >= MAX_ATTEMPTS else 'PENDING'
-            error = 'Local inference failed'
+            error = 'Online analysis failed' if self.provider == 'nvidia' else 'Local inference failed'
             delay = min(300, 5 * 2 ** (job['attempts'] - 1))
         else:
             try:
                 data = output.model_dump() if isinstance(output, Prediction) else output
-                prediction = Prediction.model_validate(data).validate_against(original, self.taxonomy)
+                prediction = Prediction.model_validate({**data, "provider": self.provider, "execution_mode": self.mode})
+                prediction.validate_against(original, self.taxonomy)
             except ValueError:
                 status, error = 'REVIEW_REQUIRED', 'Prediction failed taxonomy or evidence validation'
             else:
@@ -88,14 +101,24 @@ class InferenceWorker:
             if prediction is None:
                 self._audit(connection, cid, status, job['id'], now)
                 return status, None
-            result = prediction.model_dump()
+            result = prediction.model_dump(exclude_none=True)
+            if json.loads(job['payload']).get('analysis_source') == 'transcript':
+                result['evidence_source'] = 'generated_transcript'
             encoded = json.dumps(result, sort_keys=True)
+            if result.get('owner_department') == 'HR':
+                connection.execute('INSERT OR IGNORE INTO prediction_hr_restrictions VALUES(?)', (cid,))
             existing = connection.execute('SELECT id FROM local_predictions WHERE complaint_id=? AND result=?',
                                           (cid, encoded)).fetchone()
             pid = existing[0] if existing else str(uuid.uuid4())
             if not existing:
                 connection.execute('INSERT INTO local_predictions VALUES(?,?,?,?)', (pid, cid, encoded, now))
-                self.queue.put('prediction:'+pid, {**result, 'kind':'prediction', 'id':pid, 'complaint_id':cid}, connection)
+                if (json.loads(job['payload']).get('intake_source') != 'organizer_csv'
+                    and (result.get('owner_department') != 'HR' or json.loads(job['payload']).get('sensitive_hr'))):
+                    outgoing = {**result, 'kind':'prediction', 'id':pid, 'complaint_id':cid}
+                    if result.get('evidence_source') == 'generated_transcript':
+                        outgoing.update(evidence_audio_sha256=job['transcript_checksum'],
+                                        source_complaint_version=job['source_version'])
+                    self.queue.put('prediction:'+pid, outgoing, connection)
             self._audit(connection, cid, status, job['id'], now, pid)
             return status, {'id':pid, 'prediction':result}
 
@@ -114,7 +137,7 @@ def register_inference(app, db, auth, worker):
         with db() as connection:
             require_record(connection, cid)
             if not worker.enabled:
-                raise HTTPException(503, MODEL_GATE)
+                raise HTTPException(503, worker.gate)
             existing = connection.execute('SELECT id,result FROM local_predictions WHERE complaint_id=? ORDER BY created DESC LIMIT 1',
                                           (cid,)).fetchone()
             if existing:
@@ -129,4 +152,4 @@ def register_inference(app, db, auth, worker):
             raise HTTPException(422, 'Prediction failed taxonomy or evidence validation')
         if status == 'LEASE_LOST':
             raise HTTPException(409, 'Analysis lease expired. Check Processing jobs.')
-        raise HTTPException(503, 'Local analysis unavailable. Check Processing jobs.')
+        raise HTTPException(503, 'Analysis unavailable. Check Processing jobs.')

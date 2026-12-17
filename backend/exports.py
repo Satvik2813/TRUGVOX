@@ -14,7 +14,7 @@ def register_exports(app, db, auth):
         for r in rows:
             p = json.loads(r['payload'])
             text = redact(p['text'])['text'] if redacted else p['text']
-            yield [r['id'], p['store_id'], p['region'], p['channel'], text, r['status'],
+            yield [r['id'], p['store_id'] or '', p['region'] or '', p['channel'], text, r['status'],
                    datetime.fromtimestamp(r['created'], timezone.utc).isoformat()]
 
     @app.get('/api/v1/complaints/{cid}/privacy', dependencies=[Depends(auth)])

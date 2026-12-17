@@ -11,6 +11,9 @@ class DeliveryWorker:
     def __init__(self, path, handler=None, *, enabled=False):
         self.path, self.handler, self.enabled = path, handler, enabled
         with self.db() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS staff_images(
+                complaint_id TEXT PRIMARY KEY REFERENCES complaints(id),
+                content BLOB NOT NULL, mime TEXT NOT NULL, sha256 TEXT NOT NULL)""")
             columns = {r[1] for r in c.execute('PRAGMA table_info(outbox)')}
             for name, sql_type in [('snapshot', 'TEXT'), ('lease_token', 'TEXT'), ('lease_until', 'REAL NOT NULL DEFAULT 0'),
                                    ('receipt', 'TEXT')]:
@@ -32,7 +35,9 @@ class DeliveryWorker:
             CREATE TRIGGER snapshot_outbox AFTER INSERT ON outbox BEGIN
               UPDATE outbox SET snapshot=(SELECT json_object('id',c.id,'version',c.version,
                 'payload',json(c.payload),'review',json(c.review),'status',c.status,
-                'media',c.media,'checksum',c.checksum,'transcript',json((SELECT result FROM transcripts WHERE complaint_id=c.id))) FROM complaints c WHERE c.id=NEW.complaint_id)
+                'media',c.media,'checksum',c.checksum,
+                'image',json((SELECT json_object('mime',mime,'sha256',sha256) FROM staff_images WHERE complaint_id=c.id)),
+                'transcript',json((SELECT result FROM transcripts WHERE complaint_id=c.id))) FROM complaints c WHERE c.id=NEW.complaint_id)
               WHERE id=NEW.id;
             END;
             CREATE TRIGGER IF NOT EXISTS immutable_snapshot BEFORE UPDATE OF snapshot ON outbox
@@ -170,6 +175,8 @@ class SupabaseDelivery:
                     'event_id': event_id, 'local_version': snapshot['version'], 'source_payload': p,
                     'local_review': snapshot['review'], 'status': snapshot['status'], 'audio_checksum': snapshot['checksum']}
         document['transcript']=snapshot.get('transcript')
+        if snapshot.get('image'):
+            document['image'] = snapshot['image']
         try:
             result = self.adapter.compare_and_swap(snapshot['id'], expected_version, document)
         except ConflictError:

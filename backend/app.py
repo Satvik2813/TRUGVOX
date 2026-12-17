@@ -14,12 +14,15 @@ import asyncio
 from collections import defaultdict, deque
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
+from datetime import date
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, Request
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, Request
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, Field
+from backend.portals import CustomerFeedback, read_stores, receipt, store_location
+from backend.portal_auth import configured_portal_auth
 from backend.access import Principal, principal, scope_connection, require_intake, require_record, require_hr
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +34,15 @@ class Intake(BaseModel):
     channel: Literal['online', 'in_app', 'staff', 'call_centre']
     language: str | None = Field(default=None, max_length=100)
     sensitive_hr: bool = False
+    rating: int | None = Field(default=None, ge=1, le=5, strict=True)
+
+class CallIntake(BaseModel):
+    text: str = Field(default='', max_length=20000)
+    store_id: str | None = Field(min_length=1, max_length=100)
+    region: str = Field(min_length=1, max_length=100)
+    language: str | None = Field(default=None, max_length=100)
+    sensitive_hr: bool = False
+
 
 class Review(BaseModel):
     version: int = Field(ge=1)
@@ -39,7 +51,15 @@ class Review(BaseModel):
     actionable: bool
     department: Literal['Store Ops', 'HR', 'Supply Chain', 'Merchandising', 'Digital']
 
+class PortalLogin(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=1024)
+    portal: Literal['staff', 'call_centre', 'department']
+
 def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=None):
+    mode = os.environ.get('TRUGVOX_MODE', 'offline')
+    if mode not in ('online', 'offline'):
+        raise ValueError('TRUGVOX_MODE must be online or offline')
     data = Path(data_dir or os.environ.get('TRUGVOX_DATA') or Path.home() / '.trugvox')
     data.mkdir(parents=True, exist_ok=True)
     (data / 'media').mkdir(exist_ok=True)
@@ -56,7 +76,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
         conn = sqlite3.connect(data / 'trugvox.db', timeout=20)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys=ON')
-        scope_connection(conn)
+        scope_connection(conn, offline=mode=='offline')
         try:
             with conn:
                 yield conn
@@ -78,19 +98,85 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
           version INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
           attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0,
           error TEXT, UNIQUE(complaint_id,version));
+        CREATE TABLE IF NOT EXISTS staff_images(
+          complaint_id TEXT PRIMARY KEY REFERENCES complaints(id),
+          content BLOB NOT NULL, mime TEXT NOT NULL, sha256 TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS prediction_hr_restrictions(
+          complaint_id TEXT PRIMARY KEY REFERENCES complaints(id));
         CREATE TABLE IF NOT EXISTS local_users(
           id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('admin','reviewer','viewer')),
           regions TEXT NOT NULL, stores TEXT NOT NULL, hr_access INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS portal_identities(
+          project TEXT NOT NULL, subject TEXT NOT NULL, local_user TEXT NOT NULL UNIQUE REFERENCES local_users(id),
+          PRIMARY KEY(project,subject));
         ''')
+
+        user_columns = {row['name'] for row in c.execute('PRAGMA table_info(local_users)')}
+        if 'department' not in user_columns:
+            c.execute("ALTER TABLE local_users ADD COLUMN department TEXT CHECK(department IN ('Store Ops','HR','Supply Chain','Merchandising','Digital'))")
+        if 'intake_portal' not in user_columns:
+            c.execute("ALTER TABLE local_users ADD COLUMN intake_portal TEXT CHECK(intake_portal IN ('staff','call_centre'))")
 
     app = FastAPI(title='TRUGVOX', version='0.1.0')
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
     attempts = defaultdict(deque)
+    stores = read_stores(os.environ.get('TRUGVOX_STORE_MASTER'))
+    portal_auth = configured_portal_auth(mode)
+
+    async def portal_user(access_token):
+        subject = await portal_auth.user_id(access_token)
+        if subject is None:
+            return None
+        with db() as c:
+            return c.execute("""SELECT u.* FROM local_users u JOIN portal_identities i ON i.local_user=u.id
+                WHERE i.project=? AND i.subject=? AND u.active=1""", (portal_auth.project, subject)).fetchone()
+
+    @app.post('/api/v1/portal-login')
+    async def portal_login(body: PortalLogin):
+        if portal_auth is None:
+            raise HTTPException(404, 'Online portal sign-in is unavailable')
+        bucket = attempts['portal login']
+        now = time.monotonic()
+        while bucket and bucket[0] < now - 60:
+            bucket.popleft()
+        if len(bucket) >= 30:
+            raise HTTPException(429, 'Too many sign-in attempts; retry in one minute', headers={'Retry-After': '60'})
+        bucket.append(now)
+        access_token = await portal_auth.sign_in(body.email, body.password)
+        row = await portal_user(access_token) if access_token else None
+        authorized = row and (bool(row['department']) if body.portal == 'department' else row['intake_portal'] == body.portal)
+        if not authorized:
+            raise HTTPException(401, 'Sign-in failed for this portal')
+        return {'access_token': access_token}
+
+    @app.get('/api/v1/customer/stores')
+    def customer_stores():
+        return [{'id': code, 'name': info['name'], 'region': info['region']} for code, info in stores.items()]
+
+    @app.post('/api/v1/customer/{channel}', status_code=201)
+    def customer_submit(channel: Literal['online', 'in_app'], body: CustomerFeedback,
+                        idempotency_key: str = Header(min_length=1, max_length=200)):
+        if not body.text.strip():
+            raise HTTPException(422, 'Text must contain non-whitespace characters')
+        bucket = attempts['customer submissions']
+        now = time.monotonic()
+        while bucket and bucket[0] < now - 60:
+            bucket.popleft()
+        if len(bucket) >= 30:
+            raise HTTPException(429, 'Too many submissions. Try again in one minute.')
+        bucket.append(now)
+        store, region, selection = store_location(stores, body.store)
+        payload = {'text': body.text, 'store_id': store, 'region': region, 'channel': channel,
+                   'language': None, 'sensitive_hr': False, 'rating': body.rating,
+                   'store_selection': selection, 'intake_source': 'customer_portal'}
+        key = 'customer:' + hashlib.sha256(idempotency_key.encode()).hexdigest()
+        return receipt(preserve(payload, key))
+
 
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
         origin = request.headers.get('origin')
-        if origin and origin not in ('http://127.0.0.1:8000', 'http://localhost:8000', 'http://testserver'):
+        if origin and origin != str(request.base_url).rstrip('/'):
             return Response('Cross-origin request denied', status_code=403)
         context = None
         if request.url.path.startswith('/api/v1/') and request.url.path != '/api/v1/health':
@@ -101,7 +187,20 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                 digest = hashlib.sha256(authorization.removeprefix('Bearer ').encode()).hexdigest()
                 with db() as c:
                     row = c.execute('SELECT * FROM local_users WHERE token_hash=? AND active=1', (digest,)).fetchone()
-                user = Principal(row['id'], row['role'], tuple(json.loads(row['regions'])), tuple(json.loads(row['stores'])), bool(row['hr_access'])) if row and authorization.startswith('Bearer ') else None
+                if portal_auth and authorization.startswith('Bearer '):
+                    if row is None:
+                        row = await portal_user(authorization[7:])
+                    elif row['intake_portal'] or row['department']:
+                        row = None
+                user = Principal(row['id'], row['role'], tuple(json.loads(row['regions'])), tuple(json.loads(row['stores'])), bool(row['hr_access']), row['intake_portal'], row['department']) if row and authorization.startswith('Bearer ') else None
+            if user and user.intake_portal:
+                portal_routes = {'call_centre': '/api/v1/call-centre', 'staff': '/api/v1/staff-notes'}
+                allowed_entry = request.method == 'POST' and request.url.path == portal_routes[user.intake_portal]
+                allowed_read = request.method == 'GET' and request.url.path == '/api/v1/customer/stores'
+                if not (allowed_entry or allowed_read):
+                    return JSONResponse({'detail': 'This token is limited to its submission portal'}, status_code=403)
+            if user and user.department and not request.url.path.startswith('/api/v1/department/'):
+                return JSONResponse({'detail': 'This token is limited to the Department Portal'}, status_code=403)
             context = principal.set(user)
             if user and request.method not in ('GET', 'HEAD', 'OPTIONS') and user.role == 'viewer':
                 principal.reset(context)
@@ -129,13 +228,66 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             bucket.append(now)
             raise HTTPException(401, 'Local operator token required')
 
+    def admin_only():
+        if principal.get().role != 'admin':
+            raise HTTPException(403, 'Administrator access required')
+
+    @app.get('/api/v1/store-directory', dependencies=[Depends(auth)])
+    def store_directory():
+        user = principal.get()
+        return [{'id': code, **info} for code, info in stores.items()
+                if (not user.stores or code in user.stores) and (not user.regions or info['region'] in user.regions)]
+
+    @app.get('/api/v1/evaluation', dependencies=[Depends(auth), Depends(admin_only)])
+    def evaluation():
+        directory = os.environ.get('TRUGVOX_COMPETITION_DIR')
+        if not directory:
+            return {'status': 'unavailable'}
+        source = Path(directory) / 'score.json'
+        if not source.is_file():
+            return {'status': 'unavailable'}
+        metrics = json.loads(source.read_text(encoding='utf-8'))
+        weekly = []
+        timing = Path(directory) / 'weekly-timing.csv'
+        if timing.is_file():
+            import csv as _csv
+            with timing.open(encoding='utf-8') as source:
+                weekly = [{'week': r['week'], 'seconds': float(r['seconds']), 'flags': int(r['flags'])}
+                          for r in _csv.DictReader(source) if r['seconds'] != 'FAIL']
+        return {'status':'measured', 'split':'Public training labels · in-sample baseline · hidden split unmeasured',
+                'metrics':metrics, 'seconds':(Path(directory) / 'timing.txt').read_text().strip()
+                if (Path(directory) / 'timing.txt').is_file() else None,
+                'weekly_runtime': {'weeks': len(weekly), 'max_seconds': max((w['seconds'] for w in weekly), default=None),
+                                   'mean_seconds': round(sum(w['seconds'] for w in weekly) / len(weekly), 2) if weekly else None,
+                                   'limit_seconds': 600, 'rows': weekly}}
+
+    @app.get('/api/v1/evaluation/brief', dependencies=[Depends(auth), Depends(admin_only)])
+    def competition_brief(week: date, region: Literal['North','South','East','West','Central']):
+        directory = os.environ.get('TRUGVOX_COMPETITION_DIR')
+        if not directory:
+            raise HTTPException(404, 'Regional brief unavailable')
+        source = Path(directory) / 'briefs' / f'{week.isoformat()}-{region}.html'
+        if not source.is_file():
+            raise HTTPException(404, 'Regional brief unavailable for this week')
+        return FileResponse(source, filename=source.name)
+
+    @app.get('/api/v1/evaluation/download/{artifact}', dependencies=[Depends(auth), Depends(admin_only)])
+    def competition_artifact(artifact: Literal['predictions','flags','command','score','zip']):
+        files = {'predictions':'R5_predictions.csv', 'flags':'R5_emerging_flags.csv',
+                 'command':'detector_cmd.txt', 'score':'score.json', 'zip':'TRUGVOX_R5.zip'}
+        directory = os.environ.get('TRUGVOX_COMPETITION_DIR')
+        if not directory or not (source := Path(directory) / files[artifact]).is_file():
+            raise HTTPException(404, 'Competition artifact unavailable')
+        return FileResponse(source, filename=source.name)
+
     @app.get('/api/v1/me', dependencies=[Depends(auth)])
     def me():
         p = principal.get()
         return {'id': p.id, 'role': p.role, 'regions': p.regions, 'stores': p.stores, 'hr_access': p.hr_access}
 
     def event(c, cid, name, detail):
-        detail = {**detail, 'actor': principal.get().id if principal.get() else 'maintenance'}
+        actor = principal.get()
+        detail = {**detail, 'actor': actor.id if actor else 'customer' if detail.get('source') == 'customer_portal' else 'maintenance'}
         c.execute('INSERT INTO audit(complaint_id,event,detail,created) VALUES(?,?,?,?)',
                   (cid, name, json.dumps(detail), time.time()))
 
@@ -150,10 +302,67 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @app.get('/intake')
     @app.get('/intake/online')
     @app.get('/intake/in-app')
+    @app.get('/intake/internal')
     @app.get('/intake/staff')
     @app.get('/intake/call-centre')
     def index():
+        # React dashboard when built (web/admin.jsx); the previous dashboard stays available at /legacy.
+        react = ROOT / 'web' / 'admin.html'
+        built = (ROOT / 'web' / 'dist' / 'admin.js').is_file()
+        return FileResponse(react if built else ROOT / 'web' / 'index.html')
+
+    @app.get('/legacy')
+    def legacy_dashboard():
         return FileResponse(ROOT / 'web' / 'index.html')
+
+    @app.get('/admin-bundle.js', include_in_schema=False)
+    def admin_script():
+        bundle = ROOT / 'web' / 'dist' / 'admin.js'
+        if not bundle.is_file():
+            raise HTTPException(404, 'Dashboard build missing')
+        return FileResponse(bundle, media_type='text/javascript')
+
+    @app.get('/feedback/online')
+    @app.get('/feedback/in-app')
+    def customer_portal():
+        return FileResponse(ROOT / 'web' / 'intake.html')
+
+    @app.get('/feedback/staff')
+    @app.get('/feedback/call-centre')
+    def protected_portal():
+        return FileResponse(ROOT / 'web' / 'intake.html')
+
+    @app.get('/intake-bundle.js', include_in_schema=False)
+    def intake_script():
+        bundle = ROOT / 'web' / 'dist' / 'intake.js'
+        if not bundle.is_file():
+            return Response(
+                "document.querySelector('#intake-root p').textContent = 'The intake frontend needs its local build. See the TRUGVOX setup guide.';",
+                media_type='text/javascript',
+            )
+        return FileResponse(bundle, media_type='text/javascript')
+
+    @app.get('/portal-auth.js')
+    def portal_auth_script():
+        return FileResponse(ROOT / 'web' / 'portal-auth.js', media_type='text/javascript')
+
+    @app.get('/customer.css')
+    def customer_css():
+        return FileResponse(ROOT / 'web' / 'customer.css', media_type='text/css')
+
+    @app.get('/departments')
+    def department_portal():
+        return FileResponse(ROOT / 'web' / 'department.html')
+
+    @app.get('/department.css')
+    def department_style():
+        return FileResponse(ROOT / 'web' / 'department.css', media_type='text/css')
+
+    @app.get('/department.js')
+    def department_script():
+        bundle = ROOT / 'web' / 'dist' / 'department.js'
+        # React build from web/department.jsx; the legacy script remains as a no-build fallback.
+        return FileResponse(bundle if bundle.is_file() else ROOT / 'web' / 'department.js', media_type='text/javascript')
 
     @app.get('/operations.js')
     def operations_script():
@@ -167,6 +376,10 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     def shell_script():
         return FileResponse(ROOT / 'web' / 'shell.js', media_type='text/javascript')
 
+    @app.get('/insights.js')
+    def insights_script():
+        return FileResponse(ROOT / 'web' / 'insights.js', media_type='text/javascript')
+
     @app.get('/channels.js')
     def channels_script():
         return FileResponse(ROOT/'web'/'channels.js',media_type='text/javascript')
@@ -177,9 +390,11 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
 
     @app.get('/api/v1/health')
     def health():
-        return {'status': 'ok', 'mode': 'offline',
+        return {'status': 'ok', 'mode': mode, 'analysis_provider': inference.provider,
+                'portal_auth': 'SUPABASE' if portal_auth else 'LOCAL',
+                'transcription': 'GROQ_CONFIGURED' if transcription.enabled else 'UNAVAILABLE',
                 'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
-                'reason': 'Local analysis worker configured' if inference.enabled else MODEL_GATE,
+                'reason': 'Analysis worker configured' if inference.enabled else inference.gate,
                 'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED'}
 
     @app.post('/api/v1/complaints', dependencies=[Depends(auth)], status_code=201)
@@ -187,27 +402,112 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
         require_intake(body)
         if not body.text.strip():
             raise HTTPException(422, 'Text must contain non-whitespace characters')
-        payload = body.model_dump_json()
-        with db() as c:
-            c.execute('BEGIN IMMEDIATE')
-            old = c.execute('SELECT * FROM visible_complaints WHERE idempotency=?', (idempotency_key,)).fetchone()
-            if old:
-                if old['payload'] != payload:
-                    raise HTTPException(409, 'Idempotency key used for different input')
-                return public(old)
-            if c.execute('SELECT 1 FROM main.complaints WHERE idempotency=?', (idempotency_key,)).fetchone():
-                raise HTTPException(409, 'Idempotency key unavailable; use a new key')
-            cid = str(uuid.uuid4())
-            c.execute('INSERT INTO complaints(id,idempotency,payload,status,created) VALUES(?,?,?,?,?)',
-                      (cid, idempotency_key, payload, 'ANALYSIS_PENDING', time.time()))
-            event(c, cid, 'STORED', {'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE'})
-            c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,1)', (str(uuid.uuid4()), cid))
-            return public(c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone())
+        if idempotency_key.startswith(('customer:', 'call:', 'staff:', 'organizer:')):
+            raise HTTPException(422, 'Reserved idempotency key')
+        return preserve(body.model_dump(exclude_none=True), idempotency_key)
+
+    def portal_location(store_id, region):
+        if store_id in ('unknown', 'online-only'):
+            regions = {info['region'] for info in stores.values()} or {'North','South','East','West','Central'}
+            if region not in regions:
+                raise HTTPException(422, 'Choose the reporting region')
+            return None, store_id
+        if stores and (store_id not in stores or stores[store_id]['region'] != region):
+            raise HTTPException(422, 'Choose a store and its region from the directory')
+        return store_id, 'identified'
+
+    @app.post('/api/v1/call-centre', dependencies=[Depends(auth)], status_code=201)
+    async def submit_call(
+        store_id: str = Form(min_length=1, max_length=100), region: str = Form(min_length=1, max_length=100),
+        text: str = Form(default='', max_length=20000), language: str | None = Form(default=None, max_length=100),
+        sensitive_hr: bool = Form(default=False), file: UploadFile | None = File(None),
+        idempotency_key: str = Header(min_length=1, max_length=200),
+    ):
+        resolved, selection = portal_location(store_id, region)
+        body = CallIntake(store_id=resolved, region=region, text=text, language=language, sensitive_hr=sensitive_hr)
+        require_intake(body)
+        if file is not None and mode != 'online':
+            raise HTTPException(422, 'Enter a transcript in offline mode')
+        if not body.text.strip() and file is None:
+            raise HTTPException(422, 'Provide a transcript or an original WAV recording')
+        document = {**body.model_dump(exclude_none=True), 'channel': 'call_centre',
+                    'intake_source': 'call_centre_portal', 'store_id':resolved, 'store_selection':selection}
+        if not document['text'].strip():
+            document['text'] = ''
+            document['analysis_source'] = 'transcript'
+        key = 'call:' + hashlib.sha256(idempotency_key.encode()).hexdigest()
+        blob = await read_wav(file) if file is not None else None
+        return receipt(preserve(document, key, blob))
+
+    @app.post('/api/v1/staff-notes', dependencies=[Depends(auth)], status_code=201)
+    async def submit_staff(
+        store_id: str = Form(min_length=1, max_length=100), region: str = Form(min_length=1, max_length=100),
+        text: str = Form(min_length=1, max_length=20000), language: str | None = Form(default=None, max_length=100),
+        sensitive_hr: bool = Form(default=False), file: UploadFile | None = File(None),
+        idempotency_key: str = Header(min_length=1, max_length=200),
+    ):
+        resolved, selection = portal_location(store_id, region)
+        body = CallIntake(store_id=resolved, region=region, text=text, language=language, sensitive_hr=sensitive_hr)
+        require_intake(body)
+        if not body.text.strip():
+            raise HTTPException(422, 'Enter the original staff note')
+        document = {**body.model_dump(exclude_none=True), 'intake_source': 'staff_portal',
+                    'channel':'staff', 'store_id':resolved, 'store_selection':selection}
+        key = 'staff:' + hashlib.sha256(idempotency_key.encode()).hexdigest()
+        image = await read_image(file) if file is not None else None
+        return receipt(preserve(document, key, image=image))
+
+    def preserve(document, idempotency_key, blob=None, *, image=None):
+        payload = json.dumps(document, ensure_ascii=False, separators=(',', ':'))
+        checksum = hashlib.sha256(blob).hexdigest() if blob is not None else None
+        written = None
+        try:
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE')
+                old = c.execute('SELECT * FROM visible_complaints WHERE idempotency=?', (idempotency_key,)).fetchone()
+                if old:
+                    previous = json.loads(old['payload'])
+                    if document.get('store_selection') == 'identified' and previous.get('store_id'):
+                        previous.setdefault('store_selection', 'identified')
+                    if ({k: v for k, v in previous.items() if v is not None}
+                        != {k: v for k, v in document.items() if v is not None}
+                        or (document.get('intake_source') == 'call_centre_portal' and old['checksum'] != checksum)):
+                        raise HTTPException(409, 'Idempotency key used for different input')
+                    if document.get('intake_source') == 'staff_portal':
+                        saved = c.execute('SELECT sha256 FROM staff_images WHERE complaint_id=?', (old['id'],)).fetchone()
+                        if (saved['sha256'] if saved else None) != (image[2] if image else None):
+                            raise HTTPException(409, 'Idempotency key used for different image evidence')
+                    return public(old)
+                if c.execute('SELECT 1 FROM main.complaints WHERE idempotency=?', (idempotency_key,)).fetchone():
+                    raise HTTPException(409, 'Idempotency key unavailable; use a new key')
+                cid = str(uuid.uuid4())
+                status = 'TRANSCRIPTION_PENDING' if blob is not None else 'ANALYSIS_PENDING'
+                c.execute('INSERT INTO complaints(id,idempotency,payload,status,created) VALUES(?,?,?,?,?)',
+                          (cid, idempotency_key, payload, status, time.time()))
+                event(c, cid, 'STORED', {'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
+                                         'source': document.get('intake_source', 'operator')})
+                if blob is not None:
+                    written = data / 'media' / (cid + '.wav')
+                    written.write_bytes(blob)
+                    c.execute('UPDATE complaints SET media=?,checksum=? WHERE id=?', (written.name, checksum, cid))
+                    event(c, cid, 'TRANSCRIPTION_PENDING', {'sha256': checksum})
+                if image is not None:
+                    save_image(c, cid, *image)
+                if document.get('analysis_source') == 'transcript':
+                    c.execute("UPDATE jobs SET error='Waiting for call transcript' WHERE complaint_id=? AND kind='ANALYSIS'",
+                              (cid,))
+                c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,1)', (str(uuid.uuid4()), cid))
+                return public(c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone())
+        except Exception:
+            if written is not None:
+                written.unlink(missing_ok=True)
+            raise
 
     @app.get('/api/v1/complaints', dependencies=[Depends(auth)])
     def complaints():
         with db() as c:
-            return [public(r) for r in c.execute('SELECT * FROM visible_complaints ORDER BY created DESC LIMIT 500')]
+            return [public(r) for r in c.execute('''SELECT v.*, EXISTS(SELECT 1 FROM local_predictions p WHERE p.complaint_id=v.id) AS analyzed
+                FROM visible_complaints v ORDER BY v.created DESC LIMIT 500''')]
 
     @app.get('/api/v1/complaints/{cid}', dependencies=[Depends(auth)])
     def detail(cid: str):
@@ -216,9 +516,12 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             if not r:
                 raise HTTPException(404, 'Complaint not found')
             transcript=c.execute('SELECT result FROM transcripts WHERE complaint_id=?',(cid,)).fetchone()
+            image = c.execute('SELECT mime,sha256 FROM staff_images WHERE complaint_id=?', (cid,)).fetchone()
             prediction = c.execute('SELECT id,result FROM local_predictions WHERE complaint_id=? ORDER BY created DESC LIMIT 1',
                                    (cid,)).fetchone()
-            return {**public(r), 'transcript':json.loads(transcript[0]) if transcript else None,
+            from backend.metadata import describe
+            return {**public(r), 'staff_image': dict(image) if image else None, 'transcript':json.loads(transcript[0]) if transcript else None,
+                    'metadata': describe(r, stores, mode, image, transcript, analyzed=prediction is not None),
                     'prediction':{'id':prediction['id'], **json.loads(prediction['result'])} if prediction else None,
                     'history': [dict(x) for x in c.execute('SELECT * FROM audit WHERE complaint_id=? ORDER BY id', (cid,))]}
 
@@ -236,14 +539,63 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,?)', (str(uuid.uuid4()), cid, body.version + 1))
         return detail(cid)
 
-    @app.post('/api/v1/complaints/{cid}/audio', dependencies=[Depends(auth)])
-    async def audio(cid: str, file: UploadFile = File(...)):
+    async def read_image(file):
+        from PIL import Image
+
+        limit = 5 * 1024 * 1024
+        content = await file.read(limit + 1)
+        if len(content) > limit:
+            raise HTTPException(413, 'Image limit is 5 MiB')
+        try:
+            with Image.open(io.BytesIO(content), formats=['JPEG', 'PNG']) as image:
+                if image.width * image.height > 16000000:
+                    raise ValueError('Image exceeds pixel limit')
+                mime = Image.MIME[image.format]
+                image.verify()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            raise HTTPException(415, 'Upload a valid JPEG or PNG image') from None
+        digest = hashlib.sha256(content).hexdigest()
+        return content, mime, digest
+
+    def save_image(c, cid, content, mime, digest):
+        c.execute('INSERT INTO staff_images VALUES(?,?,?,?)', (cid, content, mime, digest))
+        event(c, cid, 'STAFF_IMAGE_PRESERVED', {'sha256': digest, 'mime': mime})
+
+    @app.post('/api/v1/complaints/{cid}/image', dependencies=[Depends(auth)])
+    async def staff_image(cid: str, file: UploadFile = File(...)):
         with db() as c:
-            row = c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone()
-            if not row:
-                raise HTTPException(404, 'Complaint not found')
-            if row['media']:
-                raise HTTPException(409, 'Original audio already preserved')
+            require_record(c, cid)
+        content, mime, digest = await read_image(file)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            require_record(c, cid)
+            record = c.execute('SELECT payload FROM complaints WHERE id=?', (cid,)).fetchone()
+            if json.loads(record['payload'])['channel'] != 'staff':
+                raise HTTPException(422, 'Image evidence is available for Staff notes')
+            current = c.execute('SELECT sha256 FROM staff_images WHERE complaint_id=?', (cid,)).fetchone()
+            if current and current['sha256'] != digest:
+                raise HTTPException(409, 'Original image already preserved')
+            if not current:
+                save_image(c, cid, content, mime, digest)
+                c.execute('UPDATE complaints SET version=version+1 WHERE id=?', (cid,))
+                version = c.execute('SELECT version FROM complaints WHERE id=?',(cid,)).fetchone()[0]
+                c.execute('INSERT INTO outbox(id,complaint_id,version) VALUES(?,?,?)', (str(uuid.uuid4()), cid, version))
+        return {'sha256': digest, 'mime': mime}
+
+    @app.get('/api/v1/complaints/{cid}/image', dependencies=[Depends(auth)])
+    def staff_image_evidence(cid: str):
+        with db() as c:
+            require_record(c, cid)
+            row = c.execute('SELECT * FROM staff_images WHERE complaint_id=?', (cid,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Image evidence not found')
+        if hashlib.sha256(row['content']).hexdigest() != row['sha256']:
+            raise HTTPException(409, 'Image checksum mismatch')
+        return Response(row['content'], media_type=row['mime'],
+                        headers={'Content-Disposition': 'attachment; filename="staff-evidence.' +
+                                 ('png' if row['mime'] == 'image/png' else 'jpg') + '"'})
+
+    async def read_wav(file):
         blob = await file.read(25 * 1024 * 1024 + 1)
         if len(blob) > 25 * 1024 * 1024:
             raise HTTPException(413, 'Audio limit is 25 MiB')
@@ -257,6 +609,17 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                     raise ValueError('Truncated or empty WAV')
         except (wave.Error, EOFError, ValueError):
             raise HTTPException(415, 'Upload a complete uncompressed PCM WAV recording') from None
+        return blob
+
+    @app.post('/api/v1/complaints/{cid}/audio', dependencies=[Depends(auth)])
+    async def audio(cid: str, file: UploadFile = File(...)):
+        with db() as c:
+            row = c.execute('SELECT * FROM visible_complaints WHERE id=?', (cid,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Complaint not found')
+            if row['media']:
+                raise HTTPException(409, 'Original audio already preserved')
+        blob = await read_wav(file)
         path = data / 'media' / (str(uuid.uuid4()) + '.wav')
         checksum = hashlib.sha256(blob).hexdigest()
         with db() as c:
@@ -296,30 +659,72 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
         with db() as c:
             for row in c.execute('SELECT * FROM visible_complaints ORDER BY created'):
                 p = json.loads(row['payload'])
-                values = [row['id'], p['store_id'], p['region'], p['channel'], p['text'], row['status']]
+                values = [row['id'], p.get('store_id') or '', p.get('region') or '', p['channel'], p['text'], row['status']]
                 writer.writerow(["'" + v if v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values])
         return Response(stream.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename=trugvox-complaints.csv'})
 
-    from backend.delivery import SupabaseDelivery, configured_worker
-    worker = configured_worker(data / 'trugvox.db')
+    from backend.delivery import DeliveryWorker, SupabaseDelivery, configured_worker
+    worker = configured_worker(data / 'trugvox.db') if mode == 'online' else DeliveryWorker(data / 'trugvox.db')
     from backend.workspace_sync import WorkspaceSync, register_publication
     handler = worker.handler
     cloud = handler if isinstance(handler, SupabaseDelivery) else getattr(handler, 'cloud', None)
-    workspace_sync = WorkspaceSync(data / 'trugvox.db', cloud if worker.enabled else None)
+    google = getattr(handler, 'google', None)
+    results_sheet = google.for_results() if cloud is not None and google is not None else None
+    workspace_sync = WorkspaceSync(data / 'trugvox.db', cloud if worker.enabled else None, results_sheet=results_sheet)
     from backend.operations import register
     register(app, db, auth, event, public, data, Intake, submit, workspace_sync)
     register_publication(app, db, auth, workspace_sync)
+    from backend.organizer_import import register_organizer_import
+    register_organizer_import(app, db, auth, event, stores, mode)
+    from backend.duplicates import register_duplicates
+    register_duplicates(app, db, auth)
     from backend.exports import register_exports
     register_exports(app, db, auth)
     from backend.overview import register_overview
     register_overview(app, db, auth)
     from backend.emerging import register_emerging
     register_emerging(app, db, auth)
-    from backend.transcription import configured_transcription
-    transcription=configured_transcription(data / 'trugvox.db')
-    from backend.inference_worker import InferenceWorker, MODEL_GATE, register_inference
-    inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy)
+    from backend.insights import register_insights
+    register_insights(app, db, auth, stores)
+    from backend.cloud_results import register_cloud_results
+    register_cloud_results(app, auth, cloud, mode, worker.enabled)
+    from backend.competition_views import register_competition_views
+    register_competition_views(app, db, auth)
+    from backend.transcription import TranscriptionWorker, configured_transcription
+    transcription = configured_transcription(data / 'trugvox.db') if mode == 'online' else TranscriptionWorker(data / 'trugvox.db')
+    from backend.inference_worker import InferenceWorker, register_inference
+    local_checkpoint_failed = False
+    online_analysis_failed = False
+    if intelligence_engine is None and mode == 'online' and os.environ.get('TRUGVOX_ONLINE_ANALYSIS') == 'nvidia':
+        # Online mode analyzes with NVIDIA Kimi when explicitly enabled; offline never reaches this branch.
+        from backend.nvidia_analysis import configured_online_engine
+        from backend.taxonomy import read_taxonomy
+        try:
+            online_taxonomy = read_taxonomy()
+            intelligence_engine = configured_online_engine(mode, online_taxonomy)
+            if intelligence_engine is not None:
+                taxonomy = online_taxonomy
+            else:
+                online_analysis_failed = True
+        except (OSError, ValueError):
+            online_analysis_failed = True
+    if intelligence_engine is None and os.environ.get('TRUGVOX_LOCAL_CHECKPOINT'):
+        from backend.local_model import load_local_engine
+        from backend.taxonomy import read_taxonomy
+
+        try:
+            taxonomy = read_taxonomy()
+            intelligence_engine = load_local_engine(taxonomy)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            local_checkpoint_failed = True
+    inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy, mode=mode)
+    if local_checkpoint_failed:
+        inference.gate = 'Local checkpoint or organizer taxonomy failed verification'
+    elif online_analysis_failed and not inference.enabled:
+        inference.gate = 'Online analysis needs NVIDIA_API_KEY, NVIDIA_FREE_QUOTA_CONFIRMED=1 and the organizer taxonomy'
     register_inference(app, db, auth, inference)
+    from backend.departments import register_departments
+    register_departments(app, db, auth, event, data)
     app.state.inference_worker = inference
     app.state.delivery_worker = worker
     app.state.transcription_worker=transcription
@@ -359,11 +764,23 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             if hasattr(worker, 'client'):
                 worker.client.close()
             if hasattr(transcription,'client'):transcription.client.close()
+            if portal_auth:
+                await portal_auth.client.aclose()
     app.router.lifespan_context = delivery_lifespan
     from backend.reconciliation import register_reconciliation
     register_reconciliation(app, db, auth, event)
     from backend.incident_reconciliation import register_incident_reconciliation
     register_incident_reconciliation(app, db, auth, event, workspace_sync)
+
+    @app.get('/api/v1/system/integrations', dependencies=[Depends(auth)])
+    def integrations():
+        return {
+            'mode':mode, 'analysis_provider':('NVIDIA Kimi K3.1 Pro' if inference.provider == 'nvidia' else 'Local checkpoint'),
+            'analysis_configured':inference.enabled, 'analysis_reason':inference.gate if not inference.enabled else None,
+            'groq_configured':transcription.enabled, 'supabase_delivery_configured':cloud is not None,
+            'google_delivery_configured':bool(worker.enabled and getattr(handler,'google',None)),
+            'realtime_status':realtime.status,
+        }
 
     @app.get('/api/v1/delivery', dependencies=[Depends(auth)])
     def delivery_status():

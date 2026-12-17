@@ -44,7 +44,11 @@ class DurableQueue:
             if workspace:
                 filters = """AND json_extract(j.payload,'$.kind') IN ('incident','prediction','report')
                   AND (json_extract(j.payload,'$.complaint_id') IS NULL OR EXISTS (
-                    SELECT 1 FROM cloud_receipts c WHERE c.complaint_id=json_extract(j.payload,'$.complaint_id')))
+                    SELECT 1 FROM cloud_receipts c
+                    WHERE c.complaint_id=json_extract(j.payload,'$.complaint_id')
+                      AND (json_extract(j.payload,'$.source_complaint_version') IS NULL OR EXISTS (
+                        SELECT 1 FROM outbox o WHERE o.id=c.event_id
+                          AND o.version>=json_extract(j.payload,'$.source_complaint_version')))))
                   AND NOT EXISTS (SELECT 1 FROM delivery_jobs older
                     WHERE json_extract(older.payload,'$.kind')=json_extract(j.payload,'$.kind')
                       AND json_extract(older.payload,'$.id')=json_extract(j.payload,'$.id')

@@ -13,9 +13,10 @@ from backend.transports import ConflictError
 
 
 class WorkspaceSync:
-    def __init__(self, path, cloud=None):
+    def __init__(self, path, cloud=None, *, results_sheet=None):
         self.queue = DurableQueue(path)
         self.cloud = cloud
+        self.results_sheet = results_sheet
         with self.queue.connect() as c:
             c.executescript("""
                 CREATE TABLE IF NOT EXISTS local_predictions (
@@ -32,6 +33,10 @@ class WorkspaceSync:
 
     def incident(self, c, incident_id, *, resolution_id=None, resolution_note=None):
         row = dict(c.execute('SELECT * FROM incidents WHERE id=?', (incident_id,)).fetchone())
+        source = c.execute("SELECT json_extract(payload,'$.intake_source') FROM complaints WHERE id=?",
+                           (row['complaint_id'],)).fetchone()[0]
+        if source == 'organizer_csv':
+            return
         key = f"incident:{incident_id}:{row['version']}"
         if resolution_id:
             key += ':resolution:' + resolution_id
@@ -65,6 +70,17 @@ class WorkspaceSync:
         document = json.loads(job['payload'])
         try:
             document['organization_id'] = self.cloud.organization_id
+            if document['kind'] == 'prediction' and self.results_sheet is not None:
+                sheet = self.results_sheet
+                sheet.require_restricted(sheet.spreadsheet)
+                fields = ('issue_type_id', 'severity', 'actionable', 'confidence', 'model_version',
+                          'owner_department', 'policy_floor', 'execution_mode', 'provider')
+                snapshot = {key: document[key] for key in fields if key in document}
+                snapshot.update(id=document['complaint_id'], version=1, prediction_id=document['id'])
+                receipt = sheet.step(job['id'], 'prediction_sheet',
+                                     lambda: sheet.sheet_event(job['id'], snapshot, 'PREDICTION'))
+                if receipt.get('spreadsheet') != sheet.spreadsheet or receipt.get('tab') != sheet.tab:
+                    raise ConflictError('Prediction sheet destination changed after checkpoint')
             if document['kind'] == 'incident' and 'expected_cloud_version' in document:
                 result = self.cloud.adapter.reconcile_incident(job['id'], document)
             else:
@@ -96,7 +112,8 @@ def register_publication(app, db, auth, sync):
         last = datetime.fromisoformat(str(body.period_end)).replace(tzinfo=timezone.utc).timestamp()+86400
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            predicate = "json_extract(payload,'$.region')=? AND created>=? AND created<?"
+            predicate = ("json_extract(payload,'$.region')=? AND created>=? AND created<? "
+                         "AND json_extract(payload,'$.intake_source') IS NOT 'organizer_csv'")
             args = (body.region, first, last)
             total, reviewed = c.execute('SELECT count(*),count(review) FROM visible_complaints WHERE '+predicate, args).fetchone()
             incidents = c.execute('SELECT count(*) FROM visible_incidents WHERE complaint_id IN (SELECT id FROM visible_complaints WHERE '+predicate+')', args).fetchone()[0]

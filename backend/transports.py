@@ -117,6 +117,14 @@ class SupabaseAdapter(OnlineAdapter):
                                     'limit': '1'}).json()
         return rows[0] if rows else None
 
+    def cloud_results(self, limit=200):
+        """Processed predictions with their complaint, as visible to this session under RLS."""
+        return self.request('GET', self.url + '/rest/v1/predictions', headers=self.headers, params={
+            'select': 'id,complaint_id,model_version,issue_type_id,severity,actionable,confidence,created_at,evidence,evidence_source,'
+                      'complaint:complaints(store_id,region,original_text,sensitive_hr,payload,human_review,version,updated_at)',
+            'order': 'created_at.desc', 'limit': str(max(1, min(int(limit), 1000))),
+        }).json()
+
     def write_workspace(self, event_id, kind, document):
         return self.request('POST', self.url + '/rest/v1/rpc/trugvox_write_workspace', headers=self.headers,
                             json={'p_event': event_id, 'p_kind': kind, 'p_document': document}).json()

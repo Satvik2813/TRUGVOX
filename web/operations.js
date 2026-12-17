@@ -5,7 +5,7 @@ document.head.append(extraStyle);
 const tabs=document.createElement('nav');tabs.className='ops-tabs';
 const panel=document.createElement('section');panel.className='ops-panel';panel.hidden=true;
 $('metrics').after(tabs,panel);
-const views=['Overview','Emerging issues','Review queue','Incidents','Store analytics','Regional report','Data import','Processing jobs','Settings'];
+const views=['Overview','Emerging issues','Review queue','Department Portal','Store directory','Evaluation Centre','Incidents','Duplicate reports','Store analytics','Regional report','Data import','Processing jobs','Settings'];
 let selectedView='Overview';
 function el(tag,text){let n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function action(text,fn){let b=el('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(e=>tell(e.message));return b}
@@ -14,13 +14,21 @@ function table(headers,rows){let t=el('table'),head=el('tr');headers.forEach(h=>
 function select(options){let s=el('select');for(let [value,label] of options){let o=el('option',label);o.value=value;s.append(o)}return s}
 async function show(view){selectedView=view;tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.textContent===view));panel.replaceChildren();panel.hidden=view==='Overview';document.querySelector('.layout').hidden=view!=='Overview';if(view==='Overview')return;panel.append(el('h2',view));
 if(view==='Review queue')await reviewQueue();
+if(view==='Department Portal'){
+  const mount=el('div');
+  panel.append(mount);
+  await window.renderDepartmentPortal(mount,api);
+}
+if(view==='Store directory')await storeDirectory();
+if(view==='Evaluation Centre')await evaluationCentre();
 if(view==='Emerging issues')await emergingIssues();
 if(view==='Incidents')await incidentList();
+if(view==='Duplicate reports')await duplicateReports();
 if(view==='Store analytics')await storeAnalytics();
 if(view==='Regional report')await regionReport();
 if(view==='Data import')importView();
 if(view==='Processing jobs')await processing();
-if(view==='Settings')settings();
+if(view==='Settings')await settings();
 }
 views.forEach(view=>tabs.append(action(view,()=>show(view))));
 async function emergingIssues() {
@@ -100,8 +108,8 @@ async function emergingIssues() {
   }
   await render();
 }
-async function reviewQueue(){let tools=el('div');tools.className='tools';let query=el('input');query.placeholder='Search original text';query.setAttribute('aria-label','Search original text');let mode=select([['pending','Awaiting review'],['critical','Critical, human reviewed'],['','All complaints']]);mode.setAttribute('aria-label','Review filter');tools.append(query,mode);let list=el('div');let offset=0;
-async function run(){let r=await(await api('search?'+new URLSearchParams({q:query.value,review:mode.value,offset,limit:50}))).json();list.replaceChildren(el('p',`${r.total} matching records · showing ${r.items.length} from ${offset+1}`));for(let row of r.items){let a=el('article');a.append(el('small',row.payload.store_id+' · '+row.status),el('p',row.payload.text),action('Review original evidence',()=>open(row.id)));list.append(a)}list.append(action('Previous',()=>{offset=Math.max(0,offset-50);return run()}),action('Next',()=>{if(offset+50<r.total)offset+=50;return run()}))}
+async function reviewQueue(){let tools=el('div');tools.className='tools';let query=el('input');query.placeholder='Search original text';query.setAttribute('aria-label','Search original text');let mode=select([['pending','Awaiting review'],['critical','Critical, human reviewed'],['','All complaints']]);mode.setAttribute('aria-label','Review filter');let channel=select([['','All channels'],['online','Online reviews'],['in_app','In-app feedback'],['staff','Staff notes'],['call_centre','Call Centre']]);channel.setAttribute('aria-label','Feedback channel');tools.append(query,mode,channel);let list=el('div');let offset=0;
+async function run(){let r=await(await api('search?'+new URLSearchParams({q:query.value,review:mode.value,channel:channel.value,offset,limit:50}))).json();list.replaceChildren(el('p',`${r.total} matching records · showing ${r.items.length} from ${offset+1}`));for(let row of r.items){let a=el('article');a.append(el('small',row.payload.store_id+' · '+row.status),el('p',row.payload.text),action('Review original evidence',()=>open(row.id)));list.append(a)}list.append(action('Previous',()=>{offset=Math.max(0,offset-50);return run()}),action('Next',()=>{if(offset+50<r.total)offset+=50;return run()}))}
 tools.append(action('Search',()=>{offset=0;return run()}));panel.append(tools,list);await run()}
 async function incidentList(){let rows=await(await api('incidents')).json();empty('Incidents are created by a human from original evidence. AI detection is unavailable.');if(!rows.length)empty('No incidents yet. Open a complaint and choose Create incident.');else panel.append(table(['Incident','Department','State',''],rows.map(r=>[r.title,r.department,r.state,action('Manage',()=>manageIncident(r.id))])))}
 async function manageIncident(id){let r=await(await api('incidents/'+id)).json();panel.replaceChildren(el('h2',r.title));panel.append(action('View supporting complaint',()=>open(r.complaint_id)),el('p',`Current state: ${r.state} · version ${r.version}`));let states=['DETECTED','ASSIGNED','ACKNOWLEDGED','INVESTIGATING','ACTION_TAKEN','VERIFIED','RESOLVED','DISMISSED'];let state=select(states.map(s=>[s,s])),dept=select(['Store Ops','HR','Supply Chain','Merchandising','Digital'].map(s=>[s,s]));state.value=r.state;dept.value=r.department;let note=el('textarea');note.placeholder='Required justification for status or ownership change';note.setAttribute('aria-label','Change justification');panel.append(el('label','Next state'),state,el('label','Accountable department'),dept,note,action('Save incident change',async()=>{if(!note.value.trim())throw Error('Add a justification');await api('incidents/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:r.version,state:state.value,department:dept.value,note:note.value})});tell('Incident change audited');await manageIncident(id)}),el('h3','History'),table(['State','Department','Justification'],r.history.map(e=>[e.state,e.department,e.note])))}
@@ -112,9 +120,49 @@ if(localIdentity?.role!=='viewer'&&!localIdentity?.stores.length)tools.append(ac
   let result=await(await api('reports/regional/publications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({region:region.value,period_start:from.value,period_end:to.value})})).json();
   tell('Regional summary queued with '+result.summary.total+' complaints. View delivery status in Processing jobs.');
 }));await render()}
-function importView(){empty('Upload UTF-8 CSV with text, store_id, region, channel and optional language columns. Channels: online, in_app, staff, call_centre. Maximum 1,000 rows / 2 MiB. Original text is preserved; identical files replay the same complaint IDs.');let file=el('input');file.type='file';file.accept='.csv,text/csv';file.setAttribute('aria-label','CSV to import');panel.append(file,action('Validate and import',async()=>{if(!file.files[0])throw Error('Choose a CSV');let body=new FormData();body.append('file',file.files[0]);let r=await(await api('import/csv',{method:'POST',body})).json();tell(`${r.rows} rows accepted. File SHA-256: ${r.sha256}`);await load()}))}
+function importView(){
+  const [workspace, organizer] = ['Workspace CSV','Official RT-05 feedback.csv'];
+  const format = select([['csv',workspace],['organizer',organizer]]);
+  format.setAttribute('aria-label','CSV format');
+  const guidance = el('p');
+  function updateGuidance(){
+    guidance.textContent = format.value === 'organizer'
+      ? 'Offline administrator import. Preserves official feedback IDs, IST timestamps, and missing store IDs or ratings. Maximum 50,000 rows / 20 MiB.'
+      : 'Upload UTF-8 CSV with text, store_id, region, channel and optional language. Channels: online, in_app, staff, call_centre. Maximum 1,000 rows / 2 MiB.';
+  }
+  format.addEventListener('change',updateGuidance);
+  updateGuidance();
+  const file=el('input');
+  file.type='file';
+  file.accept='.csv,text/csv';
+  file.setAttribute('aria-label','CSV to import');
+  panel.append(format,guidance,file,action('Validate and import',async()=>{
+    if(!file.files[0])throw Error('Choose a CSV');
+    const body=new FormData();
+    body.append('file',file.files[0]);
+    const r=await(await api('import/'+format.value,{method:'POST',body})).json();
+    tell(r.inserted === undefined
+      ? r.rows+' rows accepted. File SHA-256: '+r.sha256
+      : r.inserted+' imported · '+r.existing+' already present. File SHA-256: '+r.sha256);
+    await load();
+  }));
+}
 async function processing(){let jobs=await(await api('jobs')).json();empty('Analysis requires a verified local model and the official taxonomy. Transcription and delivery have separate provider settings.');panel.append(table(['Job','State','Reason'],jobs.map(r=>[r.kind,r.status,r.error||''])));let sync=await(await api('sync')).json();panel.append(el('h3','Synchronization outbox'),el('p',sync.reason),table(['Complaint','Version','State'],sync.outbox.map(r=>[r.complaint_id,r.version,r.status])))}
-function settings(){empty('Local single-operator workspace. The bearer token stays in memory. Storage is outside this repository under your Windows user profile.');panel.append(el('h3','Backup and recovery'),el('p','Use the documented scripts/backup.py command to create a SQLite snapshot with SHA-256-verified media. Restore requires a new directory and never overwrites the live workspace.'),el('h3','Intelligence status'),el('p','Unavailable: verified checkpoint, model metadata, official taxonomy and evaluation assets required.'),el('h3','Cloud status'),el('p','Not configured. Local storage and review remain available.'),action('Lock workspace',()=>{token='';$('workspace').hidden=true;$('login').hidden=false;tell('Workspace locked');$('detail').close()}))}
+async function settings(){
+  const integration=await(await api('system/integrations')).json();
+  const status = ready => ready ? 'Configured' : integration.mode === 'offline' ? 'Offline' : 'Awaiting configuration';
+  panel.append(el('h3','Execution mode'),el('p',integration.mode === 'offline' ? 'Offline · SQLite and local evidence' : 'Online · configured providers'),
+    table(['Service','Status'],[
+      [integration.analysis_provider,integration.analysis_configured ? 'Configured' : integration.analysis_reason],
+      ['Groq transcription',status(integration.groq_configured)],
+      ['Supabase delivery',status(integration.supabase_delivery_configured)],
+      ['Google Drive and Sheets',status(integration.google_delivery_configured)],
+      ['Realtime',integration.realtime_status],
+    ]),
+    el('h3','Your access'),el('p',localIdentity.id+' · '+localIdentity.role+' · role, store and region scopes apply.'),
+    el('h3','Backup and recovery'),el('p','The local backup script captures SQLite and checksum-verified files. Restores use a separate directory.'),
+  );
+}
 // Add human incident creation and authenticated audio playback to the evidence viewer.
 const incidentButton=action('Create incident from this evidence',()=>{let box=$('incident-create');box.hidden=!box.hidden});
 const incidentBox=el('div');incidentBox.id='incident-create';incidentBox.hidden=true;let title=el('input');title.placeholder='Incident title';title.setAttribute('aria-label','Incident title');let department=select(['Store Ops','HR','Supply Chain','Merchandising','Digital'].map(s=>[s,s]));department.setAttribute('aria-label','Incident department');let reason=el('textarea');reason.placeholder='Why this evidence warrants an incident';reason.setAttribute('aria-label','Incident justification');incidentBox.append(title,department,reason,action('Create accountable incident',async()=>{if(!title.value.trim()||!reason.value.trim())throw Error('Add an incident title and justification');await api('incidents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({complaint_id:current.id,title:title.value,department:department.value,note:reason.value})});incidentBox.hidden=true;title.value=reason.value='';$('detail').close();tell('Incident created with original evidence linked');await show('Incidents')}));
@@ -127,7 +175,6 @@ $('export').after(action('Export XLSX',()=>downloadReport('xlsx')),action('Expor
 let privacyBox=el('div');privacyBox.hidden=true;let privacyText=el('pre');privacyBox.append(el('h3','Redacted preview'),privacyText);
 $('original').after(action('Preview PII redaction',async()=>{let r=await(await api('complaints/'+current.id+'/privacy')).json();privacyText.textContent=r.text+'\n\n'+r.limitation;privacyBox.hidden=false}),privacyBox);
 const privacyOpen=open;open=async id=>{privacyBox.hidden=true;await privacyOpen(id)};
-const basicSettings=settings;settings=()=>{basicSettings();panel.append(el('h3','Available report formats'),el('p','CSV preserves originals. XLSX and PDF downloads use conservative email, Indian mobile and formatted Aadhaar redaction by default. Redaction does not guarantee removal of all PII. PDF rejects characters outside its embedded font coverage; use XLSX for complete Unicode evidence.'),el('h3','Prepared provider adapters'),el('p','Google Drive/Sheets, Groq transcription and Supabase version-checked transport adapters are implemented and tested with mocked HTTP. They are disabled and are not yet connected to a live delivery worker. No provider credentials are loaded by these views.'))};
 
 let localIdentity=null;
 async function refreshIdentity(){localIdentity=await(await api('me')).json();let label=$('access-label');if(!label){label=el('p');label.id='access-label';$('metrics').before(label)}label.textContent=`Signed in as ${localIdentity.id} · ${localIdentity.role} · Regions: ${localIdentity.regions.join(', ')||'all'} · Stores: ${localIdentity.stores.join(', ')||'all'} · HR: ${localIdentity.hr_access?'authorized':'restricted'}`;let readonly=localIdentity.role==='viewer';for(let form of [$('intake'),$('review')])for(let control of form.querySelectorAll('input,textarea,select,button'))control.disabled=readonly;$('upload').disabled=readonly;incidentButton.disabled=readonly;for(let form of [$('review'),$('intake')]){let dept=form.elements.department;if(dept)for(let option of dept.options)option.disabled=option.value==='HR'&&!localIdentity.hr_access}}
@@ -209,7 +256,6 @@ async function updateCloudActivity() {
   }
 }
 setInterval(updateCloudActivity, 5000);
-const previousSettings=settings;settings=()=>{previousSettings();for(let p of panel.querySelectorAll('p')){if(p.textContent.startsWith('Local single-operator'))p.textContent='Local administrator, reviewer and viewer roles are enforced by the backend. Data is limited by configured store/region scopes and explicit HR access. Tokens stay in memory and may be revoked by the OS-authorized account manager.';if(p.textContent.startsWith('Google Drive/Sheets'))p.textContent='Supabase delivery is connected to the durable outbox worker and remains disabled without explicit configuration. Google transports and Groq transcription are prepared but not connected to this worker.'}panel.append(el('h3','Your access'),el('p',localIdentity?`${localIdentity.id} · ${localIdentity.role}. Account provisioning and revocation use scripts/users.py with protected local database access.`:'Re-unlock the workspace to load your access scope.'))};
 
 const existingWorkspaceProcessing = processing;
 async function reviewIncidentWrite(eventId) {
@@ -266,3 +312,140 @@ processing = async () => {
         ? action('Reconcile incident',()=>reviewIncidentWrite(item.id)) : ''
     ])));
 };
+
+async function storeDirectory() {
+  const stores = await (await api('store-directory')).json();
+  if (!stores.length) { empty('No official store directory is configured.'); return; }
+  panel.append(table(['ID','Store','City','State','Region','Format','Area (sq ft)','Weekly footfall','Opening date'],
+    stores.map(row => [row.id,row.name,row.city,row.state,row.region,row.format,row.size_sqft,row.avg_weekly_footfall,row.opened_date]
+      .map(value => value ?? ''))));
+}
+
+async function evaluationCentre() {
+  const report = await (await api('evaluation')).json();
+  if (report.status === 'measured') {
+    const data = report.metrics;
+    const fields = [
+      ['Primary score', data.primary_score], ['Classification', data.classification_score],
+      ['Issue macro-F1', data.issue_type_macro_f1 ?? data.issue_macro_f1],
+      ['Severity weighted-F1', data.severity_weighted_f1], ['Actionable F1', data.actionable_f1],
+      ['Lead score', data.lead_score], ['Average flags per week', data.avg_flags_per_week],
+      ['Flood factor', data.flood_factor], ['Flag precision', data.flag_precision],
+      ['Valid evidence flags', data.n_flags_valid], ['Rejected evidence flags', data.n_flags_rejected],
+      ['Sample week runtime (seconds)', report.seconds],
+      ...(report.weekly_runtime?.weeks ? [['Slowest week runtime, all ' + report.weekly_runtime.weeks + ' weeks (seconds, limit 600)', report.weekly_runtime.max_seconds],
+        ['Mean week runtime (seconds)', report.weekly_runtime.mean_seconds]] : []),
+      ['Actionable precision', data.precision_statement?.escalated_truly_actionable],
+      ['High / critical actionable precision', data.precision_statement?.escalated_high_or_critical_truly_actionable],
+    ];
+    panel.append(el('p',report.split),table(['Metric','Value'],fields.filter(([,value]) => value != null)));
+    if (data.incidents?.length) {
+      panel.append(table(['Incident','Lead weeks','Score'],data.incidents.map(item => [item.incident_id,item.lead_weeks,item.incident_score])));
+    }
+  } else empty('The official evaluator has no result configured for this workspace.');
+  const downloads = el('div');
+  downloads.className = 'tools';
+  for (const [key, label, name] of [
+    ['predictions','Predictions CSV','R5_predictions.csv'], ['flags','Emerging flags CSV','R5_emerging_flags.csv'],
+    ['command','Detector command','detector_cmd.txt'], ['score','Evaluator JSON','score.json'], ['zip','Submission ZIP','TRUGVOX_R5.zip'],
+  ]) downloads.append(action(label, async () => {
+    const result = await api('evaluation/download/' + key);
+    const url = URL.createObjectURL(await result.blob());
+    const link = el('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }));
+  panel.append(downloads);
+  const brief = el('div');
+  brief.className = 'tools';
+  const week = el('input');
+  week.type = 'date';
+  week.setAttribute('aria-label','Brief week start');
+  const region = select(['North','South','East','West','Central'].map(name => [name,name]));
+  region.setAttribute('aria-label','Brief region');
+  brief.append(week,region,action('Download regional brief',async()=>{
+    if (!week.value) throw Error('Select a Monday from the organizer calendar.');
+    const response = await api('evaluation/brief?' + new URLSearchParams({week:week.value,region:region.value}));
+    const url = URL.createObjectURL(await response.blob());
+    const link = el('a');
+    link.href = url;
+    link.download = 'regional-brief-' + week.value + '-' + region.value + '.html';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }));
+  panel.append(el('h3','Weekly regional briefs'),brief);
+  const calculator = el('div');
+  calculator.className = 'tools';
+  const controls = ['Issue macro-F1','Severity weighted-F1','Actionable F1','Final lead score'].map(label => {
+    const field = el('label',label + ' (%)');
+    const input = el('input');
+    input.type='number'; input.min='0'; input.max='100'; input.step='0.01'; input.value='0';
+    field.append(input);
+    calculator.append(field);
+    return input;
+  });
+  const output = el('p');
+  const compute = () => {
+    if (controls.some(input => !input.validity.valid)) { output.textContent='Enter percentages from 0 to 100.'; return; }
+    const [issue,severity,actionable,lead] = controls.map(input => Number(input.value));
+    const classification = .5*issue + .25*severity + .25*actionable;
+    output.textContent = 'Classification ' + classification.toFixed(2) + '% · Primary score ' + (.6*classification + .4*lead).toFixed(2) + '%';
+  };
+  for (const input of controls) input.addEventListener('input',compute);
+  compute();
+  panel.append(el('h3','Hypothetical score calculator'),calculator,output);
+}
+
+async function duplicateReports() {
+  const until = el('input');
+  until.type = 'date';
+  until.setAttribute('aria-label','Last date to compare');
+  const days = select([[30,'30 days'],[60,'60 days'],[90,'90 days']]);
+  days.setAttribute('aria-label','Comparison period');
+  const results = el('div');
+  const controls = el('div');
+  controls.className = 'tools';
+  let generation = 0;
+  const channels = {online:'Online review',in_app:'In-app feedback',staff:'Staff notes',call_centre:'Call Centre'};
+  async function refresh() {
+    const current = ++generation;
+    const params = new URLSearchParams({days:days.value});
+    if (until.value) params.set('until',until.value);
+    const response = await (await api('duplicates?'+params)).json();
+    if (generation !== current || !results.isConnected) return;
+    results.replaceChildren();
+    if (!response.pairs.length) results.append(el('p','No cross-channel matches in this period.'));
+    if (response.truncated) results.append(el('p','Results are limited. Choose a shorter comparison period.'));
+    for (const pair of response.pairs) {
+      const card = el('article');
+      card.append(el('h3',pair.store_id+' · '+pair.region),
+        el('p',({PENDING:'Needs review',LINKED:'Linked by reviewer',DISMISSED:'Dismissed by reviewer'})[pair.state]+(pair.match?' · '+(pair.match==='exact'?'Identical text':'Similar text '+Math.round(pair.similarity*100)+'%'):'')));
+      for (const member of [pair.first,pair.second]) {
+        card.append(action(channels[member.channel]+' · '+new Date(member.created*1000).toLocaleDateString('en-IN',
+          {timeZone:'Asia/Kolkata'}),()=>open(member.id)));
+      }
+      if (pair.note) card.append(el('p',pair.note));
+      if (localIdentity.role !== 'viewer') {
+        const note = el('textarea');
+        note.setAttribute('aria-label','Duplicate review note');
+        note.placeholder = 'Explain the decision';
+        note.maxLength = 2000;
+        async function decide(state) {
+          if (!note.value.trim()) throw Error('Enter a decision note.');
+          await api('duplicates/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+            first:pair.first.id,second:pair.second.id,state,version:pair.version,note:note.value,
+          })});
+          tell('Duplicate review saved.');
+          await refresh();
+        }
+        card.append(note,action('Link reports',()=>decide('LINKED')),action('Dismiss match',()=>decide('DISMISSED')));
+      }
+      results.append(card);
+    }
+  }
+  controls.append(until,days,action('Compare reports',refresh));
+  panel.append(controls,results);
+  await refresh();
+}

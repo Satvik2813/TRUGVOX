@@ -1,4 +1,64 @@
-# Project state — 2026-12-16
+# Project state — 2026-12-18
+
+## RT-05 product implementation
+
+- Verified the [detailed organizer brief](https://www.zenith2k26.tech/problem-statements/?id=RT-05) in the browser. Downloaded and integrity-checked its [official pack](https://www.zenith2k26.tech/packs/R5_Voice_of_Store_Engine.zip) outside Git. SHA-256 `39bdaa32c5b3e798798f76adbb3190872c8f3590e75e92f9f9d40fc8e07e8b2b`. The pack contains 39,769 feedback rows, 60 stores, 33 taxonomy rows, 26 calendar weeks and the original evaluator.
+- Offline is the default, with SQLite, local evidence storage and no provider calls. Offline analysis runs only through the checksum-pinned local model and verified taxonomy. Online mode can opt in to NVIDIA Kimi K3.1 Pro analysis against the same taxonomy (see below). The online mode can enable Groq transcription, Supabase portal sign-in, and Google/Supabase delivery independently.
+- Set `TRUGVOX_STORE_MASTER` and `TRUGVOX_ISSUE_TAXONOMY` to the organizer CSV files outside Git. Online transcription requires `TRUGVOX_TRANSCRIPTION_ENABLED=1`, `GROQ_API_KEY` and `GROQ_FREE_QUOTA_CONFIRMED=1`.
+- The public customer pages at `/feedback/online` and `/feedback/in-app` require a rating and an explicit store selection. Unknown and Online-only preserve a null store ID. Receipts show the mapped channel, generated feedback reference and IST timestamp. Staff notes can attach an original scoped JPEG or PNG. The evidence viewer shows store, rating, IST receipt time and prediction provenance.
+- Dedicated Staff Notes and Call Centre portals are available at `/feedback/staff` and `/feedback/call-centre`. Scoped local staff and agent tokens are restricted to their submission endpoint. Staff notes accept an optional original image. Call Centre accepts transcript text in either mode and original WAV recordings in online mode.
+- Audio-only call intake commits the evidence reference and jobs together. Analysis validates quotes and offsets against the separately stored Groq transcript. Supabase requires the matching transcript-bearing complaint version and original audio checksum before publishing a normalized prediction. The hosted migration also supports unresolved store selections.
+- Google delivery checks Drive and workbook permissions before publishing. The local launcher points to the owner-only TRUGVOX delivery folder and workbook, with verified empty Events and Results headers. Drive can receive staff images and call WAV files. Sheets stores separate validated result metadata. Provider calls that transfer feedback or perform transcription were exercised only with fixtures.
+- Online Supabase sign-in is opt-in for Staff Notes, Call Centre and Department Portal. Verified identities must be locally bound to an active account with the correct portal and scope. Offline accounts continue to use local tokens. The browser requests an access token without persisting a refresh token.
+- Current verification covers the Python suite, the actual Supabase SQL in embedded PostgreSQL, and the hosted column definitions. Live online acceptance still requires Groq, Google and Supabase runtime access, provisioned cloud identities and directories, and an approved operational model. The existing shared frontend is served directly by FastAPI. The React migration and a cloud-primary dashboard remain unfinished.
+- Competition baseline generated 39,769 predictions, 66 flags and 130 regional briefs outside Git. The organizer evaluator accepted the submission and reported a 0.710214 primary score against the public training truth, with 27 valid and zero rejected public flags. The scored public records overlap training labels. No hidden or held-out score was measured.
+- The standalone detector reproduced the exported July 13 week within 7.905 seconds in the sampled Windows run. It also reproduced the three July 13 flags after replacing store and feedback IDs and shifting dates by three weeks. All weeks have at most three flags. The ZIP and Evaluation Centre are available for local review. Complete CPU/hidden acceptance, and production checkpoint acceptance remain pending.
+
+## Grouped admin navigation, record metadata and insights
+
+- The dashboard sidebar follows the RT-05 grouping: Overview, Feedback Channels, Operations, Intelligence, Competition and Administration. New modules: Channel dashboards, Severity & escalations, Language analytics, Trend analysis (with weekly regional top-five issues), Users & permissions and Audit logs.
+- `/api/v1/insights`, `/api/v1/audit-log` and `/api/v1/users` are scope-aware; the last two are admin-only and never return token hashes. Issue counts and top-five tables appear only from stored local predictions; nothing is estimated. Escalation tiers are a TRUGVOX policy, not an organizer deadline.
+- Each record detail carries derived metadata: official channel ID, IST and UTC receipt time, IST week start, mode, intake source, store-master details, rating, declared language, Unicode script shares (not language identification), text length and evidence checksums. Metadata is computed on read, so the original payload and idempotent replays are unchanged.
+- `scripts/start.ps1` now sets the store master and taxonomy from the checksum-verified organizer pack under `~/.trugvox/organizer`, so the portals list all 60 official stores. The provisional model stays disabled in the main workspace.
+- Verified: 89 tests pass; all new views were exercised in the browser against a throwaway workspace with two fixture submissions.
+
+## Completion pass (2026-12-18)
+
+- Supabase TRUGVOX project: loaded 5 regions, 5 departments, 60 official stores and two model versions (`nvidia:moonshotai/kimi-k3.1-pro`, `rt05-sparse-text-51476979c3c1`). No auth users or memberships yet; they need owner-supplied emails and roles.
+- **Cloud results** reads processed predictions back from Supabase in online mode, filtered again by the local user's scope; it fails closed without a principal and never runs offline.
+- **Evidence Centre**, **Model Benchmarks** and **Official Submission Export** pages added. The launcher now sets `TRUGVOX_COMPETITION_DIR`, so the Evaluation Centre shows results.
+- Measured with the official evaluator on the public labels: organizer keyword baseline primary 0.4808 (classification 0.579); TRUGVOX in-sample primary 0.7102 (classification 0.961); TRUGVOX 5-fold held-out classification 0.771 (issue macro-F1 0.674, severity wF1 0.814, actionable F1 0.921). Hidden split unmeasured.
+- Submission ZIP rebuilt with `FULL_CODE/detect.py` entry point and the current code (98 files, all package checks pass). Running the extracted package for all 26 weeks took at most 9.91 s per week (mean 6.44 s, limit 600 s) and reproduced all 66 submitted flags exactly, never more than three per week.
+- Fresh unseen incident test: a planted six-report refrigeration incident at one store is flagged with only the planted evidence.
+- Duplicate review now matches near-duplicate text across channels (word and word-pair Jaccard ≥ 0.6), labelled exact or similar with a score.
+- Department Portal migrated to React (`web/department.jsx`), used by both `/departments` and the admin dashboard; browser-verified sign-in, case view and audited follow-up.
+- Admin dashboard migrated to React (`web/admin.jsx`, served at `/` when built; the previous dashboard remains at `/legacy`). All 24 views, the evidence viewer (review, incident creation, PII preview, audio, metadata), four-channel intake, processing retries and reconciliation were exercised in the browser against a throwaway workspace. Build with `npm run build` in `web/`.
+- Owner-approved offline model: the launcher loads the provisional `rt05-sparse-text-51476979c3c1` checkpoint pinned by SHA-256. A test submission was classified automatically (IT10, high via policy floor, Store Ops, verified evidence offsets). Its realistic accuracy is the 5-fold held-out classification of 0.771.
+- Lists now show Human reviewed / Analyzed / intake state instead of the raw intake status.
+- Remaining (owner inputs): Groq and NVIDIA runtime keys, Google runtime OAuth for the app, and Supabase sign-in users (emails, roles, scopes) for live online acceptance. Hidden-split scoring is done by the organizers.
+
+## Online analysis with NVIDIA Kimi K3.1 Pro (owner-approved 2026-12-18)
+
+- AGENTS.md now permits Kimi analysis in online mode only. Offline mode cannot build or run it (the worker refuses a cloud engine outside online mode).
+- Enable with `TRUGVOX_MODE=online`, `TRUGVOX_ONLINE_ANALYSIS=nvidia`, `NVIDIA_API_KEY`, `NVIDIA_FREE_QUOTA_CONFIRMED=1` and the organizer taxonomy. Optional `NVIDIA_MODEL` overrides the default `moonshotai/kimi-k3.1-pro`. The Build page publishes no API model string, so confirm it with the first live call.
+- Kimi receives only the original feedback text and channel, not store IDs or metadata. It proposes issue ID, impact, a verbatim quote, language, an English normalization and a recommended action. The app enforces the official taxonomy, severity = max(policy floor, impact), the taxonomy owner and actionability, and exact quote offsets. A paraphrased quote or invented category goes to human review. HTTP 401/403/404/429/503 blocks and retries instead of guessing.
+- Predictions record `provider: nvidia` and `model_version: nvidia:<model>`. Before Supabase can accept them, the hosted `model_versions` directory needs a row for that ID.
+- Verified only with mocked HTTP (5 tests, including an online end-to-end run). No live NVIDIA request has been made yet.
+
+## Offline imports, duplicate review and model configuration
+
+- The Data import panel accepts the official `feedback.csv` offline. A full pack run imported 39,769 rows in a private fixture, preserving 10,999 blank store IDs and 17,212 blank ratings. Original IDs, text and IST timestamps are retained. Replays preserve records, conflicting replays roll back, and organizer records are isolated from online visibility, analysis and delivery.
+- Duplicate reports compares normalized exact text across channels from the same recorded store and region within three days. Scoped reviewers can link or dismiss candidates with audited notes and optimistic concurrency. Notes are visible only when both records are in scope. The review keeps both original records.
+- The offline worker can load a data-only sparse text checkpoint pinned by `TRUGVOX_LOCAL_CHECKPOINT_SHA256` and the official taxonomy SHA-256. The default dashboard leaves the provisional model disabled for operational data. The separately generated public-label baseline is available for an explicit local evaluation. The competition detector and artifact generation remain independent of application-provider credentials.
+- Local demonstration ran with the provisional checkpoint in a separate offline workspace. It classified all four imported organizer samples, one per channel, with Groq, Google and Supabase disabled. The normal workspace kept its existing model selection.
+- Settings shows the actual execution mode, whether each provider is configured and the Realtime connection state. Configured provider status is distinct from hosted end-to-end acceptance.
+
+## Department Portal
+
+- The standalone `/departments` portal uses department-specific local reviewer or viewer accounts. The admin dashboard also includes Department Portal for all permitted queues. Existing store, region and HR boundaries apply. Department accounts have no general dashboard, export or intake API access.
+- The current non-dismissed incident takes precedence over a human review, then an actionable model suggestion. A non-actionable human review suppresses model suggestions. The queue labels its routing source and orders reported severity before recency.
+- Department reviewers and administrators can acknowledge, start, resolve or reopen a follow-up with a recorded note. Updates check both the routing revision and follow-up version. Original evidence, transcripts and media remain separate from the audited follow-up. The workflow is local.
+- Tests cover cross-department, store, region and HR isolation, read-only accounts, revocation, stale updates, and routing precedence. See [local account provisioning](DELIVERY_AND_ACCESS.md#department-portal).
 
 ## DONE
 
@@ -6,7 +66,7 @@
 - Installed local virtual environment, pinned direct dependencies and captured full requirements.lock.
 - Implemented local intake, review, evidence display, persistence, WAV preservation, CSV export and calculated dashboard counts.
 - Inspected connected Drive folder: one native spreadsheet, TRUGVOX spreadsheet. Metadata has one tab, Sheet1, 1000 x 26. Cell contents and write permission remain unverified. No cloud data was modified.
-- Inspected connected Supabase projects: IntelligentFoodSystem, VITALIS, VERONICA-RESEARCH (inactive), VERONICA (active). No TRUGVOX target identified.
+- Created the TRUGVOX Supabase project in Satvik28 (Mumbai) on 2026-12-17 after the owner approved the organization. Supabase quoted $0 per month. Applied all four migrations and provisioned an empty TRUGVOX workspace organization. See [hosted setup](SUPABASE_WORKSPACE.md#hosted-project).
 
 ## IN PROGRESS
 
@@ -14,9 +74,9 @@
 
 ## BLOCKED
 
-- Official organizer package: dataset, taxonomy, annotation policy, unmodified evaluate.py, detector command, stress-test matrix. Official page could not be retrieved through web tool.
+- Official organizer pack is now present outside Git. Verified local checkpoint selection, evaluation integration, and acceptance runs are pending.
 - Historical research archives, frozen v4 and manifests, reviewer split information and deployable checkpoints: not supplied in workspace or referenced Drive folder.
-- Supabase: identify authorized target project; runtime URL/key, Auth setup and migration permission required.
+- Supabase runtime: provision a Supabase Auth user and scoped membership plus the approved region, store, and department directory. A secure runtime user session is required for hosted delivery and Realtime acceptance.
 - Google runtime: OAuth/service-account configuration and verified editor access required. Chat connector access is not a runtime credential for the application.
 - Groq: secure runtime key and confirmed free quota required; no API calls made.
 - Human-reviewed multilingual gold dataset and approved evaluation assets required before validating language/safety claims.
@@ -37,7 +97,7 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Verified model acquisition and training, production model and official taxonomy wiring, detector calibration and official evaluator acceptance, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime WebSocket and end-to-end delivery acceptance. Verified model acquisition and training, production model and official taxonomy wiring, detector calibration and official evaluator acceptance, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
 
 ## Emerging-issue detection
 
@@ -56,7 +116,7 @@ Live provider permissions, token refresh and reconciliation acceptance tests. Ho
 
 - Processing jobs exposes both versions of a conflicting incident to scoped administrators. Administrators can keep the cloud version or queue the latest local state with a written justification.
 - Resolution supersedes the reviewed queued edits, records the decision in the local audit trail, and pins the next cloud write to an explicit revision. Publishing appends a resolution event alongside existing cloud history. Later edits to either side can trigger a fresh review.
-- Verified with mocked Supabase HTTP and the actual migration in embedded PostgreSQL. Hosted acceptance still requires an authorized project. [Incident reconciliation setup](SUPABASE_WORKSPACE.md#incident-reconciliation).
+- Verified with mocked Supabase HTTP and the actual migration in embedded PostgreSQL. The reconciliation migration is deployed. Live reconciliation through the app still requires a scoped Supabase Auth session. [Incident reconciliation setup](SUPABASE_WORKSPACE.md#incident-reconciliation).
 
 ## Supabase writes from local workflows
 

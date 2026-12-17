@@ -31,6 +31,8 @@ class GoogleServer:
         self.generated=0;self.sheet_writes=0;self.sessions=0
     def __call__(self,r):
         path=unquote(r.url.path)
+        if path.endswith('/permissions'):
+            return httpx.Response(200,json={'permissions':[{'type':'user'}]})
         if path.endswith('/generateIds'):
             self.generated+=1;return httpx.Response(200,json={'ids':['stable-file']})
         if path=='/drive/v3/files/stable-file':
@@ -57,7 +59,8 @@ class GoogleServer:
                 return httpx.Response(200,json={'updatedRows':1})
             return httpx.Response(200,json={'values':[self.rows[number]] if number in self.rows else []})
         if path=='/v4/spreadsheets/sheet':
-            return httpx.Response(200,json={'sheets':[{'properties':{'title':'TRUGVOX_Events','sheetId':1,'gridProperties':{'rowCount':1000}}}]})
+            return httpx.Response(200,json={'sheets':[{'properties':{'title':title,'sheetId':id,'gridProperties':{'rowCount':1000}}}
+                for id,title in enumerate(['TRUGVOX_Events','TRUGVOX_Results'],1)]})
         raise AssertionError((r.method,str(r.url)))
 
 def test_reserved_sheet_replay_and_human_edit_conflict(tmp_path):
@@ -180,7 +183,80 @@ def test_expired_transcription_is_not_blindly_repeated(tmp_path):
     w=TranscriptionWorker(tmp_path/'trugvox.db',Never(),enabled=True)
     assert w.run_once(now=2)=='REVIEW_REQUIRED'
 
-@pytest.mark.parametrize('path',['online','in-app','staff','call-centre'])
+@pytest.mark.parametrize('path',['online', 'internal', 'internal?channel=staff', 'internal?channel=audio',
+                                 'in-app', 'staff', 'call-centre'])
 def test_channel_pages_are_directly_loadable(tmp_path,path):
     c=TestClient(create_app(tmp_path,'test-token'))
     assert c.get('/intake/'+path).status_code==200
+
+def test_staff_image_snapshot_drives_resumable_upload_and_sheet_receipt(tmp_path):
+    from PIL import Image
+
+    app = create_app(tmp_path,'test-token')
+    c = TestClient(app)
+    image = io.BytesIO()
+    Image.new('RGB',(3,3),'red').save(image,'PNG')
+    staff = c.post('/api/v1/staff-notes',headers={**AUTH,'Idempotency-Key':'staff-image-cloud'},
+                   data={'store_id':'S1','region':'West','text':'Original shift note'},
+                   files={'file':('original.png',image.getvalue())})
+    assert staff.status_code==201
+    cid=staff.json()['feedback_id']
+    with sqlite3.connect(tmp_path/'trugvox.db') as db:
+        queued=json.loads(db.execute('SELECT snapshot FROM outbox WHERE complaint_id=?',(cid,)).fetchone()[0])
+    assert queued['image']['mime']=='image/png'
+    assert queued['image']['sha256']==hashlib.sha256(image.getvalue()).hexdigest()
+    server=GoogleServer(image.getvalue())
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        adapter=GoogleAdapter(client,'token',enabled=True)
+        worker=DeliveryWorker(tmp_path/'trugvox.db',GooglePipeline(GoogleDelivery(tmp_path/'trugvox.db',adapter,'sheet','folder')),enabled=True)
+        assert worker.run_once()=='DONE'
+        assert server.uploaded==image.getvalue()
+        assert json.loads(server.rows[2][4])['drive_image']['sha256']==queued['image']['sha256']
+
+
+def test_public_google_destination_stops_before_any_evidence_request(tmp_path):
+    c=TestClient(create_app(tmp_path,'test-token'));submit(c)
+    calls=[]
+    def public(r):
+        calls.append((r.method,r.url.path))
+        return httpx.Response(200,json={'permissions':[{'type':'anyone'}]})
+    with httpx.Client(transport=httpx.MockTransport(public)) as client:
+        adapter=GoogleAdapter(client,'token',enabled=True)
+        worker=DeliveryWorker(tmp_path/'trugvox.db',GooglePipeline(GoogleDelivery(tmp_path/'trugvox.db',adapter,'sheet','folder')),enabled=True)
+        assert worker.run_once()=='PENDING'
+    assert calls==[('GET','/drive/v3/files/sheet/permissions')]
+
+
+def test_prediction_results_tab_survives_supabase_retry(tmp_path):
+    from backend.workspace_sync import WorkspaceSync
+    from backend.transports import ProviderError
+
+    create_app(tmp_path,'test-token')
+    cid='a453b286-4886-459a-9670-2eac14ff46a9'
+    data={'kind':'prediction','id':'e47970c4-117b-4b65-8d90-5b9d90858855','complaint_id':cid,
+          'issue_type_id':'fixture','model_version':'fixture','normalized_english':'Private original wording'}
+    calls=[]
+    class Cloud:
+        organization_id='f129aab0-cdee-4049-b6ee-ba7dbc96d5f6'
+        @property
+        def adapter(self):return self
+        def write_workspace(self,event,kind,document):
+            calls.append((event,kind))
+            if len(calls)==1:raise ProviderError('Transport unavailable')
+            return {'event_id':event}
+    server=GoogleServer()
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        adapter=GoogleAdapter(client,'token',enabled=True)
+        google=GoogleDelivery(tmp_path/'trugvox.db',adapter,'sheet','folder')
+        sync=WorkspaceSync(tmp_path/'trugvox.db',Cloud(),results_sheet=google.for_results())
+        with sync.queue.connect() as db:
+            db.execute('INSERT INTO cloud_receipts VALUES(?,?,?)',(cid,1,'parent'))
+            sync.queue.put('prediction:test',data,db)
+        assert sync.run_once()=='PENDING'
+        with sync.queue.connect() as db:
+            db.execute('UPDATE delivery_jobs SET due=0')
+        assert sync.run_once()=='DONE'
+        with sync.queue.connect() as db:
+            assert db.execute('SELECT tab FROM google_rows').fetchone()[0]=='TRUGVOX_Results'
+    assert len(calls)==2 and server.sheet_writes==1
+    assert 'Private original wording' not in server.rows[2][4]

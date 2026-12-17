@@ -1,5 +1,6 @@
 .venv/
 node_modules/
+/web/dist/
 supabase/.temp/
 __pycache__/
 .pytest_cache/

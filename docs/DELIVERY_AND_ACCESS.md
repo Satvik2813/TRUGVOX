@@ -12,6 +12,28 @@ Use --data for an alternate private directory. Repeat --store/--region for multi
 
 All application reads use per-connection scoped SQLite views. Feeds, analytics, search, reports, exports, privacy preview, audio, incidents, jobs and delivery events use the same boundary. HR-labeled intake, HR human reviews and HR-assigned incidents restrict the linked complaint. Non-HR reviewers cannot create HR ownership. This is explicit sensitivity labeling, not automatic detection of confidential HR language. Keep sensitive intake labeled; original wording alone cannot guarantee classification. Audit events record the authenticated actor. Filesystem/database access remains a privileged maintenance boundary, not an RLS-protected multi-tenant database service.
 
+## Staff and Call Centre portals
+
+Use `/feedback/staff` or `/feedback/call-centre` with a scoped portal token. Start the dashboard with the organizer store CSV at `TRUGVOX_STORE_MASTER` so each form can populate its store selector.
+
+```powershell
+.\.venv\Scripts\python scripts/users.py create west-staff --role reviewer --portal staff --region West
+.\.venv\Scripts\python scripts/users.py create west-agent --role reviewer --portal call_centre --region West
+```
+
+A portal token can submit only to its assigned portal and receives a feedback reference. Audio-only submission requires online mode. A WAV waits for the configured Groq worker, and the original recording remains separate from the generated transcript. Portal tokens are provisioned locally. Hosted Supabase Auth integration is pending.
+
+## Department Portal
+
+Department users sign in at `http://127.0.0.1:8000/departments`. An administrator can open the same queue from the dashboard navigation. Provision a local reviewer or viewer for one department.
+
+```powershell
+.\.venv\Scripts\python scripts/users.py create west-digital --role reviewer --department Digital --region West
+.\.venv\Scripts\python scripts/users.py create hr-view --role viewer --department HR --hr
+```
+
+Region and store options for department accounts use the same intersecting scopes as other local roles. An HR account requires `--hr`. Viewers can open assigned evidence and follow-up history. Reviewers can also record status changes with a note. The Department Portal reads the current assignment at each request and has no general complaint access.
+
 ## Delivery worker
 
 The worker consumes the actual local outbox. Every new event snapshots its complaint/version/review inside the intake/review transaction. The snapshot cannot subsequently be changed. On migration, old events lacking historical snapshots are marked SUPERSEDED; only a current-version event is backfilled. Historical states are not invented.

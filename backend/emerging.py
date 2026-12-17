@@ -38,13 +38,13 @@ def upper_tail(count, total, share):
     return min(tail, 1.0)
 
 
-def detect(week, records, footfall):
+def detect(week, records, footfall, *, actionable_only=False):
     """Screen one completed week. Each record represents one visible complaint."""
     volume, classified, issues, recent = Counter(), Counter(), Counter(), defaultdict(list)
     start = week - BASELINE_WEEKS * WEEK
     for row in records:
         period = week_of(row['created'])
-        if not start <= period <= week:
+        if not start <= period <= week or not row['store_id'] or not row['region']:
             continue
         location = row['region'], row['store_id']
         volume[location, period] += 1
@@ -52,11 +52,16 @@ def detect(week, records, footfall):
         if prediction is None:
             continue
         classified[location, period] += 1
+        if actionable_only and not prediction.actionable:
+            continue
         issue = prediction.issue_type_id
         issues[location, period, issue] += 1
         if period == week:
             span = prediction.evidence[0]
-            recent[location, issue].append({'complaint_id':row['id'], **span.model_dump()})
+            evidence = {'complaint_id': row['id'], **span.model_dump()}
+            if row.get('evidence_source') == 'generated_transcript':
+                evidence['source'] = 'generated_transcript'
+            recent[location, issue].append(evidence)
 
     history = [week - index * WEEK for index in range(1, BASELINE_WEEKS + 1)]
     comparisons = {}
@@ -162,27 +167,33 @@ def register_emerging(app, db, auth):
         start = week - BASELINE_WEEKS * WEEK
         cutoff = utc_start(week + WEEK)
         with db() as connection:
-            complaints = connection.execute("""SELECT c.id,c.created,c.payload,p.result FROM visible_complaints c
+            complaints = connection.execute("""SELECT c.id,c.created,c.payload,p.result,t.result AS transcript FROM visible_complaints c
+                LEFT JOIN transcripts t ON t.complaint_id=c.id AND t.created<?
                 LEFT JOIN local_predictions p ON p.id=(
                     SELECT id FROM local_predictions WHERE complaint_id=c.id AND created>=c.created AND created<?
                     ORDER BY created DESC,id DESC LIMIT 1)
                 WHERE c.created>=? AND c.created<? ORDER BY c.created,c.id""",
-                (cutoff, utc_start(start), cutoff)).fetchall()
+                (cutoff, cutoff, utc_start(start), cutoff)).fetchall()
             measurements = connection.execute("""SELECT * FROM weekly_footfall WHERE week BETWEEN ? AND ?
                 AND available_at<=? ORDER BY available_at""", (str(start), str(week), cutoff)).fetchall()
         records = []
         for complaint in complaints:
             payload = json.loads(complaint['payload'])
             prediction = None
+            evidence_source = payload.get('analysis_source')
+            source = payload['text']
+            if evidence_source == 'transcript' and complaint['transcript']:
+                source = json.loads(complaint['transcript'])['text']
             if complaint['result']:
                 try:
                     candidate = Prediction.model_validate_json(complaint['result'])
                     # IDs have already passed the official taxonomy gate at ingestion.
-                    prediction = candidate.validate_against(payload['text'], {candidate.issue_type_id})
+                    prediction = candidate.validate_against(source, {candidate.issue_type_id})
                 except ValueError:
                     pass
             records.append(dict(id=complaint['id'], created=complaint['created'], region=payload['region'],
-                                store_id=payload['store_id'], prediction=prediction))
+                                store_id=payload['store_id'], prediction=prediction,
+                                evidence_source='generated_transcript' if evidence_source == 'transcript' else 'original_text'))
         visible_locations = {(row['region'], row['store_id']) for row in records}
         footfall = {((row['region'], row['store_id']), date.fromisoformat(row['week'])):row['visits']
                     for row in measurements if (row['region'], row['store_id']) in visible_locations}

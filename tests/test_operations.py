@@ -66,6 +66,9 @@ def test_report_dates_and_origin_security(tmp_path):
     assert r.json()['evidence'][0]['text'] == PAYLOAD['text']
     assert c.get('/api/v1/reports/regional?region=West&from_date=bad', headers=AUTH).status_code == 422
     assert c.get('/api/v1/analytics', headers={**AUTH, 'Origin': 'https://evil.example'}).status_code == 403
+    preview = TestClient(c.app, base_url='http://127.0.0.1:8011')
+    assert preview.get('/api/v1/analytics', headers={**AUTH, 'Origin':'http://127.0.0.1:8011'}).status_code == 200
+    assert preview.get('/api/v1/analytics', headers={**AUTH, 'Origin':'http://127.0.0.1:8000'}).status_code == 403
     assert c.get('/', headers={'Host': 'evil.example'}).status_code == 400
     assert c.get('/').headers['X-Frame-Options'] == 'DENY'
 

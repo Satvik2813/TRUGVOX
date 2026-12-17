@@ -131,5 +131,30 @@ await db.exec('reset role; set role anon');
 await assert.rejects(()=>db.query('select * from workspace_signals'),/permission denied/);
 await assert.rejects(()=>write(12,'report',report),/permission denied/);
 await assert.rejects(()=>reconcile(15,correction),/permission denied/);
+await db.exec('reset role');
+const sourcesMigration=readdirSync('supabase/migrations').find(n=>n.endsWith('_trugvox_cloud_evidence_sources.sql'));
+await db.exec(readFileSync('supabase/migrations/'+sourcesMigration,'utf8'));
+await db.exec(`set role authenticated; set request.jwt.claim.sub='${workspaceAdmin}';`);
+const unknownId=uid(31), callId=uid(32), callPrediction=uid(33), checksum='a'.repeat(64);
+const noStore={...doc,store_id:null,event_id:'no-store',local_version:1};
+await db.query('select trugvox_sync_complaint($1,0,$2)',[unknownId,noStore]);
+assert.equal((await db.query('select store_id from complaints where id=$1',[unknownId])).rows[0].store_id,null);
+await assert.rejects(()=>db.query("update complaints set store_id='S1' where id=$1",[unknownId]),/immutable/);
+const call={...doc,original_text:'',audio_checksum:checksum,event_id:'call-audio',local_version:1};
+await db.query('select trugvox_sync_complaint($1,0,$2)',[callId,call]);
+const transcriptPrediction={...prediction,id:callPrediction,complaint_id:callId,
+  evidence_source:'generated_transcript',evidence_audio_sha256:checksum,source_complaint_version:2,
+  evidence:[{start:0,end:5,quote:'Hello'}]};
+await assert.rejects(()=>write(34,'prediction',transcriptPrediction),/transcript evidence has not arrived/);
+const withTranscript={...call,transcript:{text:'Hello there'},event_id:'call-transcribed',local_version:2};
+await db.query('select trugvox_sync_complaint($1,1,$2)',[callId,withTranscript]);
+await assert.rejects(()=>write(34,'prediction',{...transcriptPrediction,
+  evidence:[{start:0,end:5,quote:'World'}]}),/differs from original/);
+await write(34,'prediction',transcriptPrediction);
+assert.equal((await db.query('select evidence_source from predictions where id=$1',[callPrediction])).rows[0].evidence_source,'generated_transcript');
+await assert.rejects(()=>db.query('select trugvox_sync_complaint($1,2,$2)',
+  [callId,{...withTranscript,transcript:{text:'Changing evidence'}}]),/immutable/);
+await db.exec(`set request.jwt.claim.sub='${user}';`);
+assert.equal((await db.query('select id from complaints where id=$1',[unknownId])).rows.length,0);
 await db.close();
 console.log('PASS: migrations, scoped writes, idempotency, incident reconciliation and preserved history verified in PGlite.');

@@ -31,5 +31,6 @@ def register_overview(app, db, auth):
                 'reviewed_high_critical': severity['high'] + severity['critical'], 'channels': dict(channels),
                 'activity': [{'date': k, 'count': v} for k, v in sorted(days.items())], 'severity': dict(severity),
                 'departments': dict(departments), 'incidents': open_incidents[:8],
-                'filters': {'regions': sorted({json.loads(r['payload'])['region'] for r in all_rows}),
-                            'stores': sorted({json.loads(r['payload'])['store_id'] for r in all_rows if not region or json.loads(r['payload'])['region'] == region})}}
+                'filters': {'regions': sorted({v for r in all_rows if (v := json.loads(r['payload'])['region'])}),
+                            'stores': sorted({v for r in all_rows if (not region or json.loads(r['payload'])['region'] == region)
+                                              and (v := json.loads(r['payload'])['store_id'])})}}

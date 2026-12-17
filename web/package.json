@@ -1,0 +1,1 @@
+{"name":"trugvox-web","version":"0.1.0","private":true,"scripts":{"build":"esbuild intake.jsx department.jsx admin.jsx --bundle --minify --legal-comments=inline --outdir=dist --target=es2022"},"dependencies":{"react":"19.3.1","react-dom":"19.3.1"},"devDependencies":{"esbuild":"0.28.2"}}

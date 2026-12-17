@@ -1,5 +1,6 @@
 """Run one delivery cycle or continuously. Offline unless explicitly configured."""
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -12,6 +13,9 @@ if __name__ == '__main__':
     p.add_argument('--once', action='store_true')
     p.add_argument('--kind',choices=['delivery','transcription'],default='delivery')
     args = p.parse_args()
+    if os.environ.get('TRUGVOX_MODE', 'offline') != 'online':
+        print('DISABLED')
+        sys.exit(0)
     if args.kind=='transcription':
         from backend.transcription import configured_transcription
         worker=configured_transcription(Path(args.data)/'trugvox.db')
