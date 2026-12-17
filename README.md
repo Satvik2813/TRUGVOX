@@ -36,3 +36,7 @@ The current frontend adapts the owner's RetailPulse sidebar/dashboard patterns t
 ## Frontend build
 
 The intake portals, Department Portal and admin dashboard are React. Build them once with `npm ci` and `npm run build` in `web/`; FastAPI serves `web/dist/*.js`. Without a build, `/` falls back to the previous dashboard, also available at `/legacy`.
+
+## Online mode
+
+Put runtime secrets in `~/.trugvox/online.env` (KEY=VALUE, never in Git): `GROQ_API_KEY`, `NVIDIA_API_KEY`, and optionally `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TRUGVOX_ORGANIZATION_ID`, `TRUGVOX_SUPABASE_PORTAL_AUTH=1`. Then run `scripts/start-online.ps1`. `scripts/start.ps1` stays fully offline.

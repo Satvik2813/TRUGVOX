@@ -34,4 +34,5 @@ if (-not $env:TRUGVOX_LOCAL_CHECKPOINT -and $env:TRUGVOX_ISSUE_TAXONOMY -and (Te
 if (-not $env:TRUGVOX_COMPETITION_DIR -and (Test-Path -LiteralPath (Join-Path $trugvoxCompetition 'score.json'))) {
     $env:TRUGVOX_COMPETITION_DIR = $trugvoxCompetition
 }
-& .\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+$trugvoxPort = if ($env:TRUGVOX_PORT -match '^\d+$') { $env:TRUGVOX_PORT } else { '8000' }
+& .\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port $trugvoxPort

@@ -87,8 +87,9 @@ class KimiEngine:
         except OfflineError:
             raise ModelUnavailable('Online analysis disabled') from None
         except ProviderError as error:
-            if getattr(error, 'status_code', None) in (401, 403, 404, 429, 503):
-                raise ModelUnavailable('NVIDIA analysis unavailable') from None
+            status = getattr(error, 'status_code', None)
+            if status in (401, 403, 404, 429, 500, 502, 503, 504):
+                raise ModelUnavailable(f'NVIDIA analysis unavailable (HTTP {status})') from None
             raise
         data = _parse(content)
         issue = str(data.get('issue_type_id', '')).strip().upper()

@@ -22,6 +22,14 @@
 - `scripts/start.ps1` now sets the store master and taxonomy from the checksum-verified organizer pack under `~/.trugvox/organizer`, so the portals list all 60 official stores. The provisional model stays disabled in the main workspace.
 - Verified: 89 tests pass; all new views were exercised in the browser against a throwaway workspace with two fixture submissions.
 
+## Live online acceptance (2026-12-18)
+
+- Owner supplied Groq and NVIDIA keys; stored only in `~/.trugvox/online.env` (owner-only, outside Git). `scripts/start-online.ps1` loads that file and starts online mode with Groq transcription and NVIDIA Kimi analysis; `TRUGVOX_PORT` and `TRUGVOX_DATA` override port and workspace.
+- NVIDIA model list for the key returns `moonshotai/kimi-k3.1-pro` (the configured ID). Groq offers `whisper-large-v3`.
+- Live engine run on synthetic complaints (no organizer data): expired paneer with illness → IT16 critical; Hinglish UPI failure → IT27 medium, Digital; cashier abuse → IT04 high, HR; praise → NI01 not actionable; freezer → IT10 high, Store Ops. All evidence quotes verbatim. Calls take 15–105 s; NVIDIA trial returns intermittent HTTP 503, which blocks and retries after 60 s.
+- Live app run in online mode (throwaway workspace): a synthetic WAV call was transcribed by Groq in about 2 s and analysed by Kimi on the transcript (IT10, evidence source generated_transcript); an in-app review was classified IT20 Merchandising. Both completed through the workers after automatic 503 retries.
+- Supabase URL, publishable key, organization ID and hosted portal sign-in are configured. Pending owner step: create Supabase Auth users (owner sets passwords) and a server sign-in session for delivery; Google runtime OAuth for Drive/Sheets.
+
 ## Completion pass (2026-12-18)
 
 - Supabase TRUGVOX project: loaded 5 regions, 5 departments, 60 official stores and two model versions (`nvidia:moonshotai/kimi-k3.1-pro`, `rt05-sparse-text-51476979c3c1`). No auth users or memberships yet; they need owner-supplied emails and roles.
