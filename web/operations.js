@@ -5,7 +5,7 @@ document.head.append(extraStyle);
 const tabs=document.createElement('nav');tabs.className='ops-tabs';
 const panel=document.createElement('section');panel.className='ops-panel';panel.hidden=true;
 $('metrics').after(tabs,panel);
-const views=['Overview','Review queue','Incidents','Store analytics','Regional report','Data import','Processing jobs','Settings'];
+const views=['Overview','Emerging issues','Review queue','Incidents','Store analytics','Regional report','Data import','Processing jobs','Settings'];
 let selectedView='Overview';
 function el(tag,text){let n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function action(text,fn){let b=el('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(e=>tell(e.message));return b}
@@ -14,6 +14,7 @@ function table(headers,rows){let t=el('table'),head=el('tr');headers.forEach(h=>
 function select(options){let s=el('select');for(let [value,label] of options){let o=el('option',label);o.value=value;s.append(o)}return s}
 async function show(view){selectedView=view;tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.textContent===view));panel.replaceChildren();panel.hidden=view==='Overview';document.querySelector('.layout').hidden=view!=='Overview';if(view==='Overview')return;panel.append(el('h2',view));
 if(view==='Review queue')await reviewQueue();
+if(view==='Emerging issues')await emergingIssues();
 if(view==='Incidents')await incidentList();
 if(view==='Store analytics')await storeAnalytics();
 if(view==='Regional report')await regionReport();
@@ -22,6 +23,83 @@ if(view==='Processing jobs')await processing();
 if(view==='Settings')settings();
 }
 views.forEach(view=>tabs.append(action(view,()=>show(view))));
+async function emergingIssues() {
+  const tools = el('div');
+  tools.className = 'tools';
+  const week = el('input');
+  week.type = 'date';
+  week.setAttribute('aria-label', 'Week starting Monday UTC');
+  const results = el('div');
+  const status = el('p');
+  status.setAttribute('role', 'status');
+  let request = 0;
+  async function render() {
+    const sequence = ++request;
+    status.textContent = 'Checking weekly signals…';
+    try {
+      const query = week.value ? '?' + new URLSearchParams({week:week.value}) : '';
+      const report = await (await api('emerging-issues' + query)).json();
+      if (sequence !== request || !results.isConnected) return;
+      week.value = report.week;
+      status.textContent = report.eligible_stores + ' stores with baseline coverage · ' +
+        report.flags.length + ' shown of ' + report.candidate_count + ' signals';
+      results.replaceChildren();
+      if (!report.flags.length) {
+        results.append(el('p', report.eligible_stores ?
+          'No issue met the local screening threshold this week.' :
+          'No stores have enough visible weekly history for comparison.'));
+      }
+      const patterns = {multi_region:'Multiple visible regions', regional:'Shared regional rise',
+                        store:'Store-level signal', limited_peers:'Limited peer coverage'};
+      for (const flag of report.flags) {
+        const card = el('article');
+        card.append(el('h3', flag.issue_type_id + ' · ' + flag.store_id + ' / ' + flag.region),
+          el('p', flag.observed + ' observed · ' + flag.expected.toFixed(2) + ' expected from ' +
+            flag.baseline_weeks + ' weeks · ' + (flag.basis === 'footfall' ? 'Footfall' : 'Feedback-volume proxy')),
+          el('p', patterns[flag.pattern] + ' · ' + flag.rising_peers + ' of ' +
+            flag.peer_stores + ' comparable regional peers also rose'));
+        for (const evidence of flag.evidence) {
+          const quote = el('blockquote', evidence.quote);
+          card.append(quote, action('Open supporting complaint', () => open(evidence.complaint_id)));
+        }
+        results.append(card);
+      }
+    } catch (error) {
+      if (sequence === request && results.isConnected) {
+        results.replaceChildren();
+        status.textContent = error.message;
+      }
+    }
+  }
+  tools.append(week, action('Check week', render));
+  panel.append(el('p','Provisional weekly screening. Each signal links at least two original complaints for review.'),
+               tools, status, results);
+  if (localIdentity?.role === 'admin') {
+    const details = el('details');
+    details.append(el('summary', 'Record measured store footfall'));
+    const inputs = {};
+    for (const [key,label,type] of [['region','Region','text'],['store_id','Store ID','text'],
+      ['visits','Measured visits','number'],['available_at','Source availability time in UTC','datetime-local']]) {
+      const field = el('label',label);
+      const input = el('input');
+      input.type = type;
+      inputs[key] = input;
+      field.append(input);
+      details.append(field);
+    }
+    details.append(action('Save footfall for selected week', async () => {
+      if (!week.value || Object.values(inputs).some(input => !input.value.trim())) throw Error('Complete all footfall fields.');
+      await api('emerging-issues/footfall', {
+        method:'PUT', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({week:week.value,region:inputs.region.value.trim(),store_id:inputs.store_id.value.trim(),
+          visits:Number(inputs.visits.value),available_at:inputs.available_at.value+'Z'})
+      });
+      await render();
+    }));
+    panel.append(details);
+  }
+  await render();
+}
 async function reviewQueue(){let tools=el('div');tools.className='tools';let query=el('input');query.placeholder='Search original text';query.setAttribute('aria-label','Search original text');let mode=select([['pending','Awaiting review'],['critical','Critical, human reviewed'],['','All complaints']]);mode.setAttribute('aria-label','Review filter');tools.append(query,mode);let list=el('div');let offset=0;
 async function run(){let r=await(await api('search?'+new URLSearchParams({q:query.value,review:mode.value,offset,limit:50}))).json();list.replaceChildren(el('p',`${r.total} matching records · showing ${r.items.length} from ${offset+1}`));for(let row of r.items){let a=el('article');a.append(el('small',row.payload.store_id+' · '+row.status),el('p',row.payload.text),action('Review original evidence',()=>open(row.id)));list.append(a)}list.append(action('Previous',()=>{offset=Math.max(0,offset-50);return run()}),action('Next',()=>{if(offset+50<r.total)offset+=50;return run()}))}
 tools.append(action('Search',()=>{offset=0;return run()}));panel.append(tools,list);await run()}

@@ -37,7 +37,13 @@
 
 ## Pending implementation
 
-Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Verified model acquisition and training, production model and official taxonomy wiring, emerging-issue detection, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+Live provider permissions, token refresh and reconciliation acceptance tests. Hosted Supabase Auth, Realtime and normalized write acceptance. Verified model acquisition and training, production model and official taxonomy wiring, detector calibration and official evaluator acceptance, taxonomy editing, official weekly issue briefs, remaining frontend views, and competition packaging.
+
+## Emerging-issue detection
+
+- **Emerging issues** screens completed UTC weeks using visible, validated complaint classifications, measured footfall when available, and feedback volume as a fallback. It compares each store and issue against up to eight prior weeks and labels patterns across visible peers and regions.
+- Each flag has at least two distinct supporting complaint records from its own store, issue and week. Flags are ranked and capped at three per requested week. Flags support human review and do not create incidents automatically.
+- Fixtures cover sparse spikes, higher footfall, insufficient classification history, peer comparisons, the weekly cap, scope isolation and cutoff handling. Thresholds and evidence eligibility are provisional until the organizer package and approved evaluation data are available. See [detector behavior](EMERGING_ISSUES.md).
 
 ## Automated local inference
 

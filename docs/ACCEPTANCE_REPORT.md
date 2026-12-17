@@ -1,5 +1,7 @@
 # Acceptance report — 2026-12-16
 
+Emerging-issue detection verification passed 69 Python tests and the PostgreSQL migration harness. Fixtures covered two-record signals, footfall normalization, sparse and unclassified history, regional peers, the weekly cap, scoped evidence and the scoring cutoff. The restarted dashboard served the new view and its authenticated endpoint returned an empty results set with the current offline data. Official acceptance awaits organizer files and validated evaluation data.
+
 Automated local inference verification passed 64 Python tests and the PostgreSQL migration harness. Fixtures exercised analysis after application restart, the missing taxonomy gate, invalid taxonomy and evidence, temporary model unavailability, retry backoff, expired lease recovery, and preservation of human reviews and original text. The production launcher remains gated on verified artifacts. The local dashboard health endpoint and updated assets were checked after restart.
 
 Incident reconciliation verification passed 59 Python tests and the four-migration PGlite harness. Tests exercised administrator scope and HR access, both resolution choices, stale versions, later local edits, receipt replay, and intact cloud history. The restarted dashboard returned healthy in offline mode and served the incident reconciliation controls. Supabase HTTP was mocked.

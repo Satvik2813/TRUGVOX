@@ -313,6 +313,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     register_exports(app, db, auth)
     from backend.overview import register_overview
     register_overview(app, db, auth)
+    from backend.emerging import register_emerging
+    register_emerging(app, db, auth)
     from backend.transcription import configured_transcription
     transcription=configured_transcription(data / 'trugvox.db')
     from backend.inference_worker import InferenceWorker, MODEL_GATE, register_inference
