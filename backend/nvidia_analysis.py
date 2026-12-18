@@ -16,6 +16,7 @@ from backend.transports import OfflineError, OnlineAdapter, ProviderError
 ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions'
 DEFAULT_MODEL = 'moonshotai/kimi-k3.1-pro'
 MAX_TEXT = 20000
+ONLINE_ISSUES = frozenset(f'IT{number}' for number in range(23, 30))
 
 OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 OPENROUTER_DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free'
@@ -133,7 +134,12 @@ class KimiEngine:
         start = text.find(quote) if quote else -1
         # A quote that is not verbatim yields an invalid span, which sends the result to human review.
         evidence = [{'start': start, 'end': start + len(quote), 'quote': quote}] if start >= 0 else [{'start': 0, 'end': 0, 'quote': quote}]
-        actionable = bool(entry['department']) and str(data.get('actionable')) in ('1', 'True', 'true')
+        # Routing rules from the RT-05 guideline, applied after the model: an operational issue is routable only when
+        # the store is known or it is an order/app/payment/refund/loyalty issue (IT23-IT29); a high or critical
+        # operational issue that is routable is always sent to its owner, whatever the model's actionable flag.
+        routable = bool(payload.get('store_id')) or issue in ONLINE_ISSUES
+        model_actionable = str(data.get('actionable')) in ('1', 'True', 'true')
+        actionable = bool(entry['department']) and routable and (model_actionable or severity in ('high', 'critical'))
         try:
             confidence = min(1.0, max(0.0, float(data.get('confidence', 0))))
         except (TypeError, ValueError):

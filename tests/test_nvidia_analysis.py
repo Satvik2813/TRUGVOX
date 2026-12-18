@@ -132,3 +132,13 @@ def test_cloud_keys_alone_do_not_enable_analysis_and_nvidia_model_is_pinned(monk
     monkeypatch.setenv('NVIDIA_MODEL', 'unsupported-model')
     with pytest.raises(ValueError, match='Only NVIDIA Kimi'):
         configured_online_engine('online', TAXONOMY)
+
+
+def test_routing_rules_follow_the_rt05_guideline():
+    hazard = '{"issue_type_id":"IT01","impact_severity":"high","actionable":0,"evidence_quote":"Freezer warm"}'
+    routed = engine(hazard).analyze_feedback('Freezer warm, a customer slipped', {'channel': 'staff', 'store_id': 'ST-1'})
+    assert routed['actionable'] is True  # serious issue at a known store is always routed
+    unknown = engine(hazard).analyze_feedback('Freezer warm, a customer slipped', {'channel': 'online'})
+    assert unknown['actionable'] is False  # no store, not an online issue: cannot be routed
+    payment = '{"issue_type_id":"IT27","impact_severity":"medium","actionable":1,"evidence_quote":"UPI failed"}'
+    assert engine(payment).analyze_feedback('UPI failed, money debited', {'channel': 'in_app'})['actionable'] is True
