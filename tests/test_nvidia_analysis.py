@@ -142,3 +142,9 @@ def test_routing_rules_follow_the_rt05_guideline():
     assert unknown['actionable'] is False  # no store, not an online issue: cannot be routed
     payment = '{"issue_type_id":"IT27","impact_severity":"medium","actionable":1,"evidence_quote":"UPI failed"}'
     assert engine(payment).analyze_feedback('UPI failed, money debited', {'channel': 'in_app'})['actionable'] is True
+
+
+def test_payment_failure_is_routed_even_when_the_model_says_not_actionable():
+    reply = '{"issue_type_id":"IT27","impact_severity":"low","actionable":0,"evidence_quote":"UPI failed"}'
+    result = engine(reply).analyze_feedback('UPI failed, paisa kat gaya', {'channel': 'in_app'})
+    assert result['severity'] == 'medium' and result['actionable'] is True  # IT27 floor is medium: money is held

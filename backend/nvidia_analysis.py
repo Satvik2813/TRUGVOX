@@ -139,7 +139,9 @@ class KimiEngine:
         # operational issue that is routable is always sent to its owner, whatever the model's actionable flag.
         routable = bool(payload.get('store_id')) or issue in ONLINE_ISSUES
         model_actionable = str(data.get('actionable')) in ('1', 'True', 'true')
-        actionable = bool(entry['department']) and routable and (model_actionable or severity in ('high', 'critical'))
+        actionable = bool(entry['department']) and routable and (
+            model_actionable or severity in ('high', 'critical')
+            or (issue in ONLINE_ISSUES and severity == 'medium'))  # money or an order affected (e.g. IT27 payment failure)
         try:
             confidence = min(1.0, max(0.0, float(data.get('confidence', 0))))
         except (TypeError, ValueError):

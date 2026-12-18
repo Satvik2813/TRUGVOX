@@ -62,9 +62,12 @@ class _Base:
         entry = self.taxonomy[issue]
         severity = str(row['severity'])
         # Same RT-05 routing rule as online mode: an operational issue is routed when its store is known or it is an
-        # order/app/payment/refund/loyalty issue (IT23-IT29); serious (high/critical) routable issues always are.
+        # order/app/payment/refund/loyalty issue (IT23-IT29); serious (high/critical) routable issues always are, and so
+        # are IT23-IT29 issues at medium or above, where the customer's money or order is affected.
         routable = bool(routable) or issue in ONLINE_ISSUES
-        actionable = bool(entry['department']) and routable and (bool(int(row['actionable'])) or severity in ('high', 'critical'))
+        actionable = bool(entry['department']) and routable and (
+            bool(int(row['actionable'])) or severity in ('high', 'critical')
+            or (issue in ONLINE_ISSUES and severity == 'medium'))  # money or an order affected (e.g. IT27 payment failure)
         quote = text[:160] or text
         result = {'issue_type_id': issue, 'issue_name': entry['name'], 'severity': severity,
                   'policy_floor': entry['policy_floor'], 'owner_department': entry['department'],
