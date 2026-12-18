@@ -13,7 +13,8 @@ ROWS = [
     {'id': 'p2', 'complaint_id': 'c2', 'issue_type_id': 'IT04', 'severity': 'high', 'actionable': True,
      'complaint': {'region': 'South', 'store_id': 'ST-A', 'sensitive_hr': True, 'original_text': 'hr', 'payload': {}}},
     {'id': 'p3', 'complaint_id': 'c3', 'issue_type_id': 'IT14', 'severity': 'low', 'actionable': True,
-     'complaint': {'region': 'North', 'store_id': 'ST-B', 'sensitive_hr': False, 'original_text': 'stock', 'payload': {}}},
+     'complaint': {'region': 'North', 'store_id': 'ST-B', 'sensitive_hr': False, 'original_text': 'stock',
+                  'payload': {'source_payload': {'channel': 'staff'}}}},
 ]
 
 
@@ -40,7 +41,10 @@ def test_cloud_results_apply_local_scope_and_mode_gates():
     body = client(south, adapter).get('/api/v1/cloud/results').json()
     assert body['status'] == 'ONLINE' and [r['id'] for r in body['rows']] == ['p1']
     admin = Principal('admin', 'admin', (), (), True)
-    assert len(client(admin, adapter).get('/api/v1/cloud/results').json()['rows']) == 3
+    rows = client(admin, adapter).get('/api/v1/cloud/results').json()['rows']
+    assert len(rows) == 3
+    # Delivered records keep the intake channel under source_payload.
+    assert {r['id']: r['channel'] for r in rows} == {'p1': 'online', 'p2': None, 'p3': 'staff'}
 
     def boom(limit):
         raise AssertionError('offline must not call Supabase')

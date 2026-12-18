@@ -668,11 +668,23 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     def report():
         stream = io.StringIO(newline='')
         writer = csv.writer(stream)
-        writer.writerow(['id', 'store', 'region', 'channel', 'original_text', 'status'])
+        writer.writerow(['id', 'store', 'region', 'channel', 'original_text', 'status', 'issue_type_id', 'severity',
+                         'owner_department', 'additional_issues'])
         with db() as c:
-            for row in c.execute('SELECT * FROM visible_complaints ORDER BY created'):
+            for row in c.execute('''SELECT v.*, (SELECT p.result FROM local_predictions p WHERE p.complaint_id=v.id
+                                      ORDER BY p.created DESC, p.id DESC LIMIT 1) AS prediction_result
+                                    FROM visible_complaints v ORDER BY v.created'''):
                 p = json.loads(row['payload'])
-                values = [row['id'], p.get('store_id') or '', p.get('region') or '', p['channel'], p['text'], row['status']]
+                result = json.loads(row['prediction_result']) if row['prediction_result'] else {}
+                review = json.loads(row['review']) if row['review'] else {}
+                # Same processing status as the record metadata: the intake status alone stays ANALYSIS_PENDING.
+                status = 'HUMAN_REVIEWED' if review else 'ANALYZED' if result else row['status']
+                extras = '; '.join(f"{e['issue_type_id']} {e.get('owner_department') or ''}".strip()
+                                   for e in result.get('additional_issues') or [])
+                values = [row['id'], p.get('store_id') or '', p.get('region') or '', p['channel'], p['text'], status,
+                          review.get('issue_type_id') or result.get('issue_type_id') or '',
+                          review.get('severity') or result.get('severity') or '',
+                          review.get('department') or result.get('owner_department') or '', extras]
                 writer.writerow(["'" + v if v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values])
         return Response(stream.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename=trugvox-complaints.csv'})
 

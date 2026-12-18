@@ -11,6 +11,11 @@ from backend.access import allowed, principal
 from backend.transports import OfflineError, ProviderError
 
 
+
+def _channel(payload):
+    # The delivered payload keeps the original intake record under source_payload.
+    return payload.get('channel') or (payload.get('source_payload') or {}).get('channel')
+
 def register_cloud_results(app, auth, cloud, mode, enabled):
     @app.get('/api/v1/cloud/results', dependencies=[Depends(auth)])
     async def cloud_results(limit: int = Query(default=200, ge=1, le=1000)):
@@ -43,6 +48,6 @@ def register_cloud_results(app, auth, cloud, mode, enabled):
                 'confidence': row.get('confidence'), 'created_at': row.get('created_at'), 'evidence': row.get('evidence'),
                 'evidence_source': row.get('evidence_source'), 'store_id': complaint.get('store_id'),
                 'region': complaint.get('region'), 'text': complaint.get('original_text'),
-                'channel': (complaint.get('payload') or {}).get('channel'), 'complaint_version': complaint.get('version'),
+                'channel': _channel(complaint.get('payload') or {}), 'complaint_version': complaint.get('version'),
                 'human_review': review})
         return {'status': 'ONLINE', 'detail': 'Read from Supabase under row-level security.', 'rows': visible}
