@@ -148,3 +148,14 @@ def test_payment_failure_is_routed_even_when_the_model_says_not_actionable():
     reply = '{"issue_type_id":"IT27","impact_severity":"low","actionable":0,"evidence_quote":"UPI failed"}'
     result = engine(reply).analyze_feedback('UPI failed, paisa kat gaya', {'channel': 'in_app'})
     assert result['severity'] == 'medium' and result['actionable'] is True  # IT27 floor is medium: money is held
+
+
+def test_model_is_told_whether_the_store_is_known_without_the_store_id():
+    seen = []
+    reply = '{"issue_type_id":"IT01","impact_severity":"low","actionable":1,"confidence":0.9,"evidence_quote":"queue",' \
+            '"detected_language":"English","normalized_english":"x","recommended_action":"x"}'
+    engine(reply, seen=seen).analyze_feedback('Long queue', {'channel': 'online', 'store_id': 'ST-BLYKN'})
+    engine(reply, seen=seen).analyze_feedback('Long queue', {'channel': 'online'})
+    known, unknown = seen[0]['messages'][1]['content'], seen[1]['messages'][1]['content']
+    assert 'Store: known\n' in known and 'ST-BLYKN' not in json.dumps(seen[0])
+    assert 'Store: not given\n' in unknown

@@ -111,10 +111,12 @@ class KimiEngine:
 
     def analyze_feedback(self, text, payload):
         channel = payload.get('channel') or 'unknown'
+        # The model judges "can it be routed" from this line; it gets only whether the store is known, never the store ID.
+        store = 'known' if payload.get('store_id') else 'not given'
         try:
             content = self.adapter.complete([
                 {'role': 'system', 'content': self.system},
-                {'role': 'user', 'content': f'Channel: {channel}\nFeedback:\n{text[:MAX_TEXT]}'}])
+                {'role': 'user', 'content': f'Channel: {channel}\nStore: {store}\nFeedback:\n{text[:MAX_TEXT]}'}])
         except OfflineError:
             raise ModelUnavailable('Online analysis disabled') from None
         except ProviderError as error:
