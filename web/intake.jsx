@@ -66,7 +66,7 @@ function Intake({config, pathname}) {
   const inFlight = useRef(false);
 
   useEffect(() => {
-    document.title = config.title + ' | TRUGVOX';
+    document.title = config.title + ' | Saffron Retail';
     const request = new AbortController();
     const options = {signal: request.signal};
     json('customer/stores', options).then(rows => {
@@ -160,7 +160,7 @@ function Intake({config, pathname}) {
 
   return <>
     <header>
-      <a href={internal ? '/' : '/feedback/online'}>TRUGVOX</a>
+      <a href={internal ? '/' : '/feedback/online'}>Saffron Retail<small> · feedback by TRUGVOX</small></a>
       <nav aria-label={internal ? 'Staff submission portals' : 'Feedback channels'}>
         {nav.map(([url, label]) => <a href={url} key={url} aria-current={pathname === url ? 'page' : undefined}>{label}</a>)}
       </nav>

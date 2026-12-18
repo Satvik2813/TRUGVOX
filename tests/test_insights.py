@@ -53,3 +53,21 @@ def test_language_estimate_covers_the_four_rt05_varieties():
     assert estimate('Indha kadai la queue romba neram aachu, counter onnu dhaan open.')[0] == 'Tamil'
     assert estimate('Counter var khup gardi hoti, ekach counter chalu hota.')[0] == 'Marathi'
     assert estimate('')[0] == 'Unknown'
+
+
+def test_organization_profile_is_derived_from_official_data(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+    data = _Path.home() / '.trugvox/organizer/rt05-39bdaa32c5b3/pack/R5_Voice_of_Store_Engine/data'
+    if not (data / 'store_master.csv').is_file():
+        import pytest
+        pytest.skip('Organizer pack not installed')
+    monkeypatch.setenv('TRUGVOX_STORE_MASTER', str(data / 'store_master.csv'))
+    monkeypatch.setenv('TRUGVOX_ISSUE_TAXONOMY', str(data / 'issue_taxonomy.csv'))
+    caller = TestClient(create_app(tmp_path, 'operator'))
+    assert caller.get('/api/v1/brand').json()['name'] == 'Saffron Retail Group'
+    assert caller.get('/api/v1/organization').status_code == 401
+    org = caller.get('/api/v1/organization', headers={'Authorization': 'Bearer operator'}).json()
+    assert org['totals']['stores'] == 60 and org['totals']['regions'] == 5 and org['totals']['issue_types'] == 30
+    assert {f['format'] for f in org['formats']} == {'Saffron Hyper', 'Saffron Market', 'Saffron Express'}
+    assert sum(r['stores'] for r in org['regions']) == 60
+    assert {d['department'] for d in org['departments']} == {'Store Ops', 'HR', 'Supply Chain', 'Merchandising', 'Digital'}

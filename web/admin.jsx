@@ -35,6 +35,7 @@ const PAGES = {
   'Evaluation Centre': ['RT-05 COMPETITION', 'Evaluation Centre', 'Official scorer output, runtime and weekly regional briefs.'],
   'Model Benchmarks': ['RT-05 COMPETITION', 'Model Benchmarks', 'Official evaluator results for every measured model run.'],
   'Official Submission Export': ['RT-05 COMPETITION', 'Official Submission Export', 'Package checks and downloads for teamID_R5.zip.'],
+  'Organization': ['ADMINISTRATION', 'Saffron Retail Group', 'Our customer: stores, regions, departments, channels and escalation policy.'],
   'Users & permissions': ['ADMINISTRATION', 'Users & permissions', 'Local accounts, roles, scopes and portal bindings.'],
   'Audit logs': ['ADMINISTRATION', 'Audit logs', 'Recorded events for every visible feedback record.'],
   'Data import': ['DATA INTAKE', 'Bring your feedback together.', 'Validate and import structured complaints without losing original evidence.'],
@@ -48,7 +49,7 @@ const GROUPS = [
     ['Emerging issues', '↯'], ['Evidence Centre', '⌕'], ['Incidents', '▱'], ['Duplicate reports', '⧉']]],
   ['INTELLIGENCE', [['Language analytics', '文'], ['Trend analysis', '↗'], ['Store analytics', '▦'], ['Regional report', '▤']]],
   ['COMPETITION', [['Evaluation Centre', '★'], ['Model Benchmarks', '≋'], ['Official Submission Export', '⇩']]],
-  ['ADMINISTRATION', [['Users & permissions', '◉'], ['Audit logs', '☰'], ['Data import', '⇧'], ['Processing jobs', '◷'], ['Settings', '⚙']]],
+  ['ADMINISTRATION', [['Organization', '⌂'], ['Users & permissions', '◉'], ['Audit logs', '☰'], ['Data import', '⇧'], ['Processing jobs', '◷'], ['Settings', '⚙']]],
 ];
 const ADMIN_ONLY = new Set(['Department Portal', 'Evaluation Centre', 'Model Benchmarks', 'Official Submission Export', 'Users & permissions', 'Audit logs']);
 
@@ -841,6 +842,34 @@ function Settings() {
   }}</Loading>;
 }
 
+
+function Organization() {
+  const state = useLoad('organization');
+  const n = v => Number(v || 0).toLocaleString('en-IN');
+  return <Loading state={state}>{o => <>
+    <section className="notice"><h2>{o.name}</h2><p>{o.description}</p>
+      <small>{o.website} · uses {o.product} · {o.synthetic_notice}</small></section>
+    <div className="insight-grid">
+      <Card label="Stores" value={o.totals.stores} detail={o.totals.cities + ' cities · ' + o.totals.states + ' states'} />
+      <Card label="Regions" value={o.totals.regions} detail="Each with a Regional Manager" />
+      <Card label="Weekly footfall" value={n(o.totals.weekly_footfall)} detail="Average visits a week, all stores" />
+      <Card label="Issue categories" value={o.totals.issue_types} detail={o.totals.non_issue_types + ' non-issue categories'} />
+    </div>
+    <h3>Store formats</h3>
+    <Table headers={['Format', 'Size', 'Stores']} rows={o.formats.map(f => [f.format, f.size, String(f.stores)])} />
+    <h3>Regions</h3>
+    <Table headers={['Region', 'Owner', 'Stores', 'Formats', 'Cities', 'Weekly footfall']} rows={o.regions.map(r => [r.region, r.owner, String(r.stores),
+      Object.entries(r.formats).map(([k, v]) => k.replace('Saffron ', '') + ' ' + v).join(', '), r.cities.join(', '), n(r.weekly_footfall)])} />
+    <h3>Departments and what they own</h3>
+    <Table headers={['Department', 'Head', 'Issue types routed here']} rows={o.departments.map(d => [d.department, d.head,
+      d.issue_types.map(i => i.id + ' ' + i.name + (i.policy_floor !== 'low' ? ' (≥' + i.policy_floor + ')' : '')).join('; ')])} />
+    <h3>Feedback channels</h3>
+    <Table headers={['Channel', 'Source']} rows={Object.entries(o.channels).map(([k, v]) => [k, v])} />
+    <h3>Escalation policy</h3>
+    <Table headers={['Severity', 'Who and when']} rows={o.escalation.map(e => [e.severity, e.rule])} />
+  </>}</Loading>;
+}
+
 // ---------- shell ----------
 const VIEWS = {
   'Overview': Overview, 'Channel dashboards': ChannelDashboards, 'Cloud results': CloudResults,
@@ -848,7 +877,7 @@ const VIEWS = {
   'Emerging issues': EmergingIssues, 'Evidence Centre': EvidenceCentre, 'Duplicate reports': Duplicates,
   'Language analytics': LanguageView, 'Trend analysis': TrendView, 'Store analytics': StoreAnalytics, 'Regional report': RegionalReport,
   'Evaluation Centre': EvaluationCentre, 'Model Benchmarks': Benchmarks, 'Official Submission Export': SubmissionExport,
-  'Users & permissions': Users, 'Audit logs': AuditLogs, 'Data import': DataImport, 'Processing jobs': ProcessingJobs, 'Settings': Settings,
+  'Organization': Organization, 'Users & permissions': Users, 'Audit logs': AuditLogs, 'Data import': DataImport, 'Processing jobs': ProcessingJobs, 'Settings': Settings,
 };
 const INTAKE_PATHS = {'/intake/online': ['Online reviews', 'online'], '/intake': ['Internal feedback', 'in_app'], '/intake/in-app': ['Internal feedback', 'in_app'],
   '/intake/internal': ['Internal feedback', 'in_app'], '/intake/staff': ['Internal feedback', 'staff'], '/intake/call-centre': ['Internal feedback', 'call_centre']};
@@ -916,7 +945,7 @@ function Workspace({token, identity, health, lock}) {
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">
       <a className="app-brand" href="/" onClick={e => { e.preventDefault(); show('Overview'); }}><span className="brand-icon">∿</span><div><strong>TRUGVOX</strong><small>RETAIL INTELLIGENCE</small></div></a>
-      <div className="org-box"><span className="org-icon">TV</span><div>{online ? 'Online workspace' : 'Local workspace'}<small>{online ? 'Supabase · Google · APIs' : 'Offline-first operations'}</small></div><span className="status-dot" /></div>
+      <div className="org-box"><span className="org-icon">SR</span><div>Saffron Retail Group<small>{online ? 'Supabase · Google · APIs' : 'Offline-first operations'}</small></div><span className="status-dot" /></div>
       <nav className="ops-tabs">{GROUPS.map(([label, items]) => <React.Fragment key={label}>
         <div className="nav-label nav-group-label">{label}</div>
         {items.filter(([name]) => !ADMIN_ONLY.has(name) || identity.role === 'admin').map(([name, icon]) =>
@@ -965,7 +994,7 @@ function Login({onUnlock, message}) {
   const [status, setStatus] = useState(message || '');
   const [busy, setBusy] = useState(false);
   return <main id="main" className="login-page">
-    <div className="page-heading"><div><small className="eyebrow">TRUGVOX · VOICE OF STORE</small><h1>Every signal. Accountable action.</h1>
+    <div className="page-heading"><div><small className="eyebrow">SAFFRON RETAIL GROUP · TRUGVOX VOICE OF STORE</small><h1>Every signal. Accountable action.</h1>
       <p>Original evidence, accountable review and operational follow-up for Saffron Retail Group.</p></div></div>
     <section id="login"><form onSubmit={async e => {
       e.preventDefault(); if (busy) return; setBusy(true);

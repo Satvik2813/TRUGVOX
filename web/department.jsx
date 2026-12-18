@@ -198,7 +198,7 @@ function StandalonePortal() {
   }
 
   return <>
-    <header><a href="/">TRUGVOX</a><nav><a href="/">Admin dashboard</a></nav></header>
+    <header><a href="/">Saffron Retail Group<small> · TRUGVOX</small></a><nav><a href="/">Admin dashboard</a></nav></header>
     <main id="department-page">
       <h1>Department Portal</h1>
       <p>Review assigned complaints and record their progress.</p>
