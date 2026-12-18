@@ -399,6 +399,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                 'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
                 'reason': 'Analysis worker configured' if inference.enabled else inference.gate,
                 'cloud_sync': 'ENABLED' if worker.enabled else 'NOT_CONFIGURED',
+                'analysis_model': getattr(inference.engine, 'version', None) or getattr(getattr(inference.engine, 'adapter', None), 'model', None),
                 'launcher_url': launcher_url}
 
     @app.post('/api/v1/complaints', dependencies=[Depends(auth)], status_code=201)
@@ -716,7 +717,19 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                 online_analysis_failed = True
         except (OSError, ValueError):
             online_analysis_failed = True
-    if intelligence_engine is None and not cloud_selection and os.environ.get('TRUGVOX_LOCAL_CHECKPOINT'):
+    offline_model_failed = False
+    if intelligence_engine is None and not cloud_selection and os.environ.get('TRUGVOX_OFFLINE_MODEL'):
+        # Offline Model 1 (ZENITH rules) or Model 2 (all Indian languages), pinned and loaded from outside Git.
+        from backend.external_models import configured_offline_engine
+        from backend.taxonomy import read_taxonomy
+        try:
+            offline_taxonomy = read_taxonomy()
+            intelligence_engine = configured_offline_engine(offline_taxonomy)
+            if intelligence_engine is not None:
+                taxonomy = offline_taxonomy
+        except (OSError, ValueError, KeyError, ImportError):
+            offline_model_failed = True
+    if intelligence_engine is None and not cloud_selection and not os.environ.get('TRUGVOX_OFFLINE_MODEL') and os.environ.get('TRUGVOX_LOCAL_CHECKPOINT'):
         from backend.local_model import load_local_engine
         from backend.taxonomy import read_taxonomy
 
@@ -727,7 +740,9 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
             local_checkpoint_failed = True
     inference = InferenceWorker(db, workspace_sync.queue, intelligence_engine, taxonomy, mode=mode,
                                 concurrency=int(os.environ.get('TRUGVOX_ANALYSIS_CONCURRENCY', '4') or 4))
-    if local_checkpoint_failed:
+    if offline_model_failed:
+        inference.gate = 'Selected offline model failed its checksum or could not load'
+    elif local_checkpoint_failed:
         inference.gate = 'Local checkpoint or organizer taxonomy failed verification'
     elif online_analysis_failed and not inference.enabled:
         inference.gate = 'Check the selected online provider, its free model and key, and the organizer taxonomy'
@@ -784,7 +799,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @app.get('/api/v1/system/integrations', dependencies=[Depends(auth)])
     def integrations():
         return {
-            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', ''), 'hybrid': 'Local model first, free cloud model for uncertain or serious cases'}.get(inference.provider, 'Local checkpoint'),
+            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', ''), 'hybrid': 'Local model first, free cloud model for uncertain or serious cases', 'api': 'API: NVIDIA Kimi first, then OpenRouter Nemotron (free)'}.get(inference.provider, 'Local checkpoint'),
             'analysis_configured':inference.enabled, 'analysis_reason':inference.gate if not inference.enabled else None,
             'groq_configured':transcription.enabled, 'supabase_delivery_configured':cloud is not None,
             'google_delivery_configured':bool(worker.enabled and getattr(handler,'google',None)),

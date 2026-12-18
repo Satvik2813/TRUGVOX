@@ -151,10 +151,10 @@ class KimiEngine:
 def configured_online_engine(mode, taxonomy):
     """Return an online engine only when every explicit online opt-in is present; otherwise None."""
     choice = os.environ.get('TRUGVOX_ONLINE_ANALYSIS')
-    if mode != 'online' or choice not in ('nvidia', 'openrouter', 'hybrid') or not taxonomy:
+    if mode != 'online' or choice not in ('nvidia', 'openrouter', 'hybrid', 'api') or not taxonomy:
         return None
-    if choice == 'hybrid':
-        return configured_hybrid_engine(taxonomy)
+    if choice in ('hybrid', 'api'):
+        return configured_hybrid_engine(taxonomy, local=(choice == 'hybrid'))
     if choice == 'openrouter':
         if not os.environ.get('OPENROUTER_API_KEY'):
             return None
@@ -178,22 +178,29 @@ def configured_online_engine(mode, taxonomy):
     return KimiEngine(adapter, taxonomy)
 
 
-def configured_hybrid_engine(taxonomy):
-    """Local model first; free OpenRouter model, then NVIDIA Kimi, only for uncertain or serious cases."""
+def configured_hybrid_engine(taxonomy, local=True):
+    """Cloud chain in owner priority order: NVIDIA Kimi first, then a free OpenRouter model.
+
+    local=True (hybrid): the local model answers confident routine cases and the chain handles the rest.
+    local=False (api): every record goes to the chain; if no provider answers, the job waits and retries.
+    """
     from backend.hybrid_analysis import HybridEngine
     from backend.local_model import load_local_engine
     import httpx
-    try:
-        local = load_local_engine(taxonomy)
-    except (OSError, ValueError, KeyError):
+    if local:
+        try:
+            local = load_local_engine(taxonomy)
+        except (OSError, ValueError, KeyError):
+            local = None
+    else:
         local = None
     clouds = []
-    if os.environ.get('OPENROUTER_API_KEY'):
-        clouds.append(KimiEngine(OpenRouterAdapter(httpx.Client(timeout=120, follow_redirects=False), os.environ['OPENROUTER_API_KEY'],
-                                                   os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True), taxonomy))
     if os.environ.get('NVIDIA_API_KEY') and os.environ.get('NVIDIA_FREE_QUOTA_CONFIRMED') == '1':
         clouds.append(KimiEngine(KimiAdapter(httpx.Client(timeout=120, follow_redirects=False), os.environ['NVIDIA_API_KEY'],
                                              os.environ.get('NVIDIA_MODEL') or DEFAULT_MODEL, enabled=True), taxonomy))
+    if os.environ.get('OPENROUTER_API_KEY'):
+        clouds.append(KimiEngine(OpenRouterAdapter(httpx.Client(timeout=120, follow_redirects=False), os.environ['OPENROUTER_API_KEY'],
+                                                   os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True), taxonomy))
     if local is None and not clouds:
         return None
     return HybridEngine(local, clouds, taxonomy, float(os.environ.get('TRUGVOX_CLOUD_CONFIDENCE') or 0.7))

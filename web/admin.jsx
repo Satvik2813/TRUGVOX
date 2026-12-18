@@ -904,7 +904,8 @@ function Workspace({token, identity, health, lock}) {
   const [eyebrow, heading, description] = PAGES[route.view];
   const View = VIEWS[route.view];
   const online = health?.mode === 'online';
-  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model', hybrid: 'Local model + free cloud model'})[health?.analysis_provider] || 'Local model' : 'Local model';
+  const offlineModel = (health?.analysis_model || '').startsWith('model1') ? 'Model 1 (ZENITH rules)' : (health?.analysis_model || '').startsWith('model2') ? 'Model 2 (all Indian languages)' : 'Local model';
+  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model', hybrid: 'Local model + free cloud model'})[health?.analysis_provider] || (health?.analysis_model ? 'API: Kimi → OpenRouter' : null) || offlineModel : offlineModel;
   return <App.Provider value={ctx}>
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">

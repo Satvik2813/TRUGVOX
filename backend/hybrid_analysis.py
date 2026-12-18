@@ -12,7 +12,7 @@ SERIOUS = ('high', 'critical')
 
 
 class HybridEngine:
-    provider = 'hybrid'
+    provider = 'hybrid'  # the stored prediction records which provider actually answered
 
     def __init__(self, local, clouds, taxonomy, threshold=0.7):
         if local is None and not clouds:

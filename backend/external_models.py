@@ -1,0 +1,145 @@
+"""Offline Model 1 (ZENITH v2 rules engine) and Model 2 (all-Indian-language engine) behind one contract.
+
+Both model folders live outside Git (default ~/.trugvox/models/model1 and model2) and are used unchanged.
+Each is pinned: the SHA-256 of its code tree (and, for Model 2, of the classifier file trained locally from that
+code) must match the configured value, or the engine refuses to load. Both run on CPU with no network; Model 2's
+optional translator would only talk to a llama-server on 127.0.0.1, and it is not configured here.
+
+Only one external model is loaded per process: both folders ship modules named r5lib/detector.
+"""
+import hashlib
+import hmac
+import importlib
+import math
+import os
+import sys
+from pathlib import Path
+
+from backend.language import estimate
+from backend.portals import CHANNELS
+
+SHARED_MODULES = ('r5lib', 'detector', 'model2_lib', 'model2_config', 'translate_lib', 'translit', 'segment',
+                  'concepts', 'free_lib', 'predict')
+
+
+def tree_sha256(code_dir):
+    """Deterministic digest of every .py file under FULL_CODE (path + bytes)."""
+    digest = hashlib.sha256()
+    for path in sorted(Path(code_dir).rglob('*.py')):
+        if '__pycache__' in path.parts:
+            continue
+        digest.update(path.relative_to(code_dir).as_posix().encode() + b'\0' + path.read_bytes() + b'\0')
+    return digest.hexdigest()
+
+
+def _verify(actual, expected, what):
+    if expected and not hmac.compare_digest(actual, expected.lower()):
+        raise ValueError(f'{what} does not match its pinned SHA-256')
+
+
+def _activate(code_dir):
+    for name in SHARED_MODULES:
+        sys.modules.pop(name, None)
+    sys.path.insert(0, str(code_dir))
+
+
+class _Base:
+    provider = 'local'
+
+    def __init__(self, taxonomy):
+        self.taxonomy = taxonomy
+
+    def _frame(self, text, payload):
+        import pandas as pd
+        rating = payload.get('rating')
+        return pd.DataFrame([{'feedback_id': 'TRUGVOX-1', 'channel': CHANNELS.get(payload.get('channel'), payload.get('channel') or 'in_app'),
+                              'store_id': payload.get('store_id') or None, 'rating': float(rating) if rating else float('nan'),
+                              'text': text, 'created_at': None}])
+
+    def _result(self, text, row, confidence, extra=None):
+        issue = str(row['issue_type_id'])
+        entry = self.taxonomy[issue]
+        quote = text[:160] or text
+        result = {'issue_type_id': issue, 'issue_name': entry['name'], 'severity': str(row['severity']),
+                  'policy_floor': entry['policy_floor'], 'owner_department': entry['department'],
+                  'actionable': bool(int(row['actionable'])), 'confidence': round(float(confidence), 4),
+                  'model_version': self.version, 'evidence': [{'start': 0, 'end': len(quote), 'quote': quote}],
+                  'detected_language': estimate(text)[0]}
+        reason = str(row.get('review_reason') or '').strip()
+        if reason:
+            result['routing'] = ('review: ' + reason)[:40]
+        result.update(extra or {})
+        return result
+
+    def analyze(self, text):
+        return self.analyze_feedback(text, {})
+
+
+class Model1Engine(_Base):
+    """ZENITH v2 engine: TF-IDF char/word n-grams + linear models, trained at load time on the public labels."""
+
+    def __init__(self, model_dir, data_dir, taxonomy, code_sha256=None):
+        super().__init__(taxonomy)
+        code = Path(model_dir) / 'FULL_CODE'
+        digest = tree_sha256(code)
+        _verify(digest, code_sha256, 'Model 1 code')
+        _activate(code)
+        self.lib = importlib.import_module('r5lib')
+        data = self.lib.load_folder(Path(data_dir) / 'feedback.csv')
+        self.stores = data['stores']
+        labelled = self.lib.labelled_frame(data)
+        routable = self.lib.routable_flags(labelled, self.lib.resolve_store(labelled, self.stores))
+        self.clf = self.lib.R5Classifier(data['taxonomy']).fit(labelled, routable)
+        self.version = 'model1-zenith-v2-' + digest[:12]
+
+    def analyze_feedback(self, text, payload):
+        df = self._frame(text, payload)
+        routable = self.lib.resolve_store(df, self.stores).notna().to_numpy()
+        row = self.clf.predict(df, routable).iloc[0]
+        scores = self.clf.m_type.decision_function(self.clf.feat.transform(self.lib.model_text(df)))[0]
+        top = sorted(scores, reverse=True)
+        confidence = 1 / (1 + math.exp(-2 * (top[0] - top[1]))) if len(top) > 1 else 1.0
+        return self._result(text, row, confidence)
+
+
+class Model2Engine(_Base):
+    """All-Indian-language engine: word map + Model 1 classifier; optional local translator (off by default)."""
+
+    def __init__(self, model_dir, taxonomy, code_sha256=None, model_sha256=None):
+        super().__init__(taxonomy)
+        root = Path(model_dir)
+        code = root / 'FULL_CODE'
+        digest = tree_sha256(code)
+        _verify(digest, code_sha256, 'Model 2 code')
+        weights = root / 'models' / 'model2.pkl'
+        raw = weights.read_bytes()
+        _verify(hashlib.sha256(raw).hexdigest(), model_sha256, 'Model 2 classifier file')
+        if not model_sha256:
+            raise ValueError('Model 2 classifier file must be pinned (it is a pickle; load only a file you trained)')
+        _activate(code)
+        self.predict_mod = importlib.import_module('predict')
+        self.model = self.predict_mod.load(weights)
+        self.version = 'model2-indic-' + digest[:12]
+
+    def analyze_feedback(self, text, payload):
+        out = self.predict_mod.predict_df(self.model, self._frame(text, payload))
+        row = out.iloc[0]
+        english = str(row.get('english_text') or '').strip()
+        language = str(row.get('language') or '').strip()
+        extra = {'detected_language': language.title() if language else estimate(text)[0]}
+        if english and english != text:
+            extra['normalized_english'] = english[:20000]
+        return self._result(text, row, 0.9 if row.get('route') == 'core' else 0.6, extra)
+
+
+def configured_offline_engine(taxonomy):
+    """Select the offline engine from TRUGVOX_OFFLINE_MODEL (model1 | model2); None keeps the built-in checkpoint."""
+    choice = os.environ.get('TRUGVOX_OFFLINE_MODEL', '').strip().lower()
+    if choice not in ('model1', 'model2'):
+        return None
+    base = Path(os.environ.get('TRUGVOX_MODELS_DIR') or Path.home() / '.trugvox' / 'models')
+    if choice == 'model1':
+        data_dir = Path(os.environ['TRUGVOX_ISSUE_TAXONOMY']).parent
+        return Model1Engine(base / 'model1', data_dir, taxonomy, os.environ.get('TRUGVOX_MODEL1_CODE_SHA256'))
+    return Model2Engine(base / 'model2', taxonomy, os.environ.get('TRUGVOX_MODEL2_CODE_SHA256'),
+                        os.environ.get('TRUGVOX_MODEL2_SHA256'))

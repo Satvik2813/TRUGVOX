@@ -28,6 +28,23 @@ ONLINE_ONLY = ('GROQ_', 'NVIDIA_', 'OPENROUTER_', 'SUPABASE_', 'GOOGLE_', 'TRUGV
                'TRUGVOX_GOOGLE', 'TRUGVOX_SUPABASE', 'TRUGVOX_REALTIME', 'TRUGVOX_ORGANIZATION', 'TRUGVOX_MODE')
 
 
+MODES = {'model1': 'Offline · Model 1 (ZENITH rules)', 'model2': 'Offline · Model 2 (all Indian languages)', 'online': 'Online (API)'}
+MODELS = DATA / 'models'
+# Pinned offline models (code tree SHA-256; Model 2 classifier trained locally from that code).
+PINS = {'TRUGVOX_MODEL1_CODE_SHA256': 'fe35eea5d35965c3da4cf1bddd8129b913153f26e875def0dcbc237199781b85',
+        'TRUGVOX_MODEL2_CODE_SHA256': 'be4069d6f6c884fab4045ce08611249738aea545c1005d915b3db3d539ff985d',
+        'TRUGVOX_MODEL2_SHA256': 'd2fdb7da061e0772fc83f20ca0769056bf3bd36d8dbe739fe4826ae0912967d0'}
+LAST = DATA / 'launcher.json'
+
+
+def last_mode():
+    try:
+        mode = json.loads(LAST.read_text(encoding='utf-8')).get('mode')
+        return mode if mode in MODES else None
+    except (OSError, ValueError):
+        return None
+
+
 class Backend:
     def __init__(self):
         self.process, self.mode, self.lock = None, None, threading.Lock()
@@ -45,8 +62,14 @@ class Backend:
     def start(self, mode):
         self.stop()
         script = ROOT / 'scripts' / ('start-online.ps1' if mode == 'online' else 'start.ps1')
-        env = {k: v for k, v in os.environ.items() if not k.startswith(ONLINE_ONLY)}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(ONLINE_ONLY) and not k.startswith('TRUGVOX_OFFLINE_MODEL')}
         env.update(TRUGVOX_PORT=str(APP_PORT), TRUGVOX_LAUNCHER_URL=LAUNCHER_URL)
+        if mode in ('model1', 'model2'):
+            env.update(TRUGVOX_OFFLINE_MODEL=mode, TRUGVOX_MODELS_DIR=str(MODELS), **PINS)
+        try:
+            LAST.write_text(json.dumps({'mode': mode}), encoding='utf-8')
+        except OSError:
+            pass
         with self.lock:
             self.process = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
                                             cwd=ROOT, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -73,7 +96,10 @@ def readiness():
                 secrets[key.strip()] = value.strip()
     secrets.update({key: value for key, value in os.environ.items() if value and key.startswith(ONLINE_ONLY)})
     choice = secrets.get('TRUGVOX_ONLINE_ANALYSIS')
-    if choice == 'nvidia':
+    if choice in ('api', 'hybrid'):
+        cloud_ready = ((bool(secrets.get('NVIDIA_API_KEY')) and secrets.get('NVIDIA_FREE_QUOTA_CONFIRMED') == '1')
+                       or (bool(secrets.get('OPENROUTER_API_KEY')) and secrets.get('OPENROUTER_MODEL', 'x:free').endswith(':free')))
+    elif choice == 'nvidia':
         cloud_ready = (bool(secrets.get('NVIDIA_API_KEY')) and secrets.get('NVIDIA_FREE_QUOTA_CONFIRMED') == '1'
                        and secrets.get('NVIDIA_MODEL', 'moonshotai/kimi-k3.1-pro') == 'moonshotai/kimi-k3.1-pro')
     else:
@@ -81,9 +107,16 @@ def readiness():
                        and secrets.get('OPENROUTER_MODEL', 'z-ai/glm-5.3:free').endswith(':free'))
     pack = (DATA / 'organizer' / 'rt05-39bdaa32c5b3' / 'R5_Voice_of_Store_Engine.zip').exists()
     model = (DATA / 'competition' / 'public-baseline' / 'rt05-local-model.json').exists()
+    model1 = (MODELS / 'model1' / 'FULL_CODE' / 'r5lib.py').exists()
+    model2 = (MODELS / 'model2' / 'models' / 'model2.pkl').exists()
+    translator = (MODELS / 'model2' / 'models' / 'bodhan-Q4_K_M.gguf').exists()
     return {
-        'offline': [('Official store list and taxonomy', pack), ('Verified local model', model), ('No internet needed', True)],
-        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('Cloud analysis explicitly enabled', cloud_ready),
+        'model1': [('Official store list, labels and taxonomy', pack), ('Model 1 engine (pinned)', model1),
+                   ('English, Hinglish, Tamil, Marathi (RT-05 rules)', True), ('No internet needed', True)],
+        'model2': [('Official store list, labels and taxonomy', pack), ('Model 2 engine (pinned, trained locally)', model2),
+                   ('Romanized and native-script Indian languages', True),
+                   ('English translation: ' + ('on' if translator else 'off (word map only)'), translator), ('No internet needed', True)],
+        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('AI analysis: NVIDIA Kimi first, then OpenRouter (free)', cloud_ready),
                    ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets),
                    ('Google Drive and Sheets', 'GOOGLE_REFRESH_TOKEN' in secrets)],
     }
@@ -92,10 +125,12 @@ def readiness():
 def page():
     ready = readiness()
     current = backend.mode
+    remembered = last_mode()
 
     def card(mode, title, subtitle, items):
         rows = ''.join(f'<li class="{"ok" if ok else "no"}">{"✓" if ok else "✕"} {html.escape(name)}</li>' for name, ok in items)
-        active = ' <span class="badge">Running</span>' if current == mode else ''
+        active = (' <span class="badge">Running</span>' if current == mode
+                  else ' <span class="badge last">Last used</span>' if remembered == mode and not current else '')
         return (f'<form method="post" action="/start" class="card"><input type="hidden" name="mode" value="{mode}">'
                 f'<h2>{title}{active}</h2><p>{subtitle}</p><ul>{rows}</ul>'
                 f'<button>{"Restart" if current == mode else "Open"} in {title}</button></form>')
@@ -109,22 +144,23 @@ main{{max-width:860px;width:100%}}h1{{font-size:30px;margin:6px 0}}small{{color:
 .card{{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;display:flex;flex-direction:column}}
 .card h2{{margin:0 0 4px;font-size:20px}}ul{{list-style:none;padding:0;margin:12px 0 18px;flex:1}}li{{padding:4px 0;font-size:13px}}
 .ok{{color:#7ee2a8}}.no{{color:#f2bf70}}button{{font:inherit;border:0;border-radius:8px;padding:12px;background:#2868df;color:#fff;cursor:pointer}}
-.badge{{font-size:11px;background:#1f5132;color:#9ff0c0;border-radius:10px;padding:2px 8px;vertical-align:middle}}
+.badge{{font-size:11px;background:#1f5132;color:#9ff0c0;border-radius:10px;padding:2px 8px;vertical-align:middle}}.badge.last{{background:#24324a;color:#a9c4f5}}
 #status{{margin-top:18px;color:var(--muted)}}a{{color:var(--blue)}}
 </style></head><body><main><small>TRUGVOX · VOICE OF STORE</small><h1>Choose how to run TRUGVOX</h1>
-<p>The same dashboard works in both modes. Offline keeps everything on this computer; Online uses your connected cloud services.</p>
+<p>All three do the same job and fill the same dashboard. Offline modes keep everything on this computer; Online uses your API keys and cloud services.</p>
 <div class="grid">
-{card('offline', 'Offline mode', 'SQLite, local files and the verified local model. Used for official ZENITH evaluation.', ready['offline'])}
-{card('online', 'Online mode', 'Supabase, Google Drive and Sheets, Groq speech-to-text and cloud AI analysis (free OpenRouter model or NVIDIA Kimi).', ready['online'])}
-</div><p id="status">{"Currently running: " + current + " mode · <a href='" + APP_URL + "/'>open dashboard</a>" if current else "No mode running yet."}</p>
+{card('model1', MODES['model1'], 'The hackathon engine: follows the RT-05 rules and its four language varieties. Use for the official ZENITH evaluation.', ready['model1'])}
+{card('model2', MODES['model2'], 'Our broader engine: reads romanized and native-script Indian languages, including South Indian ones. No competition rules.', ready['model2'])}
+{card('online', MODES['online'], 'Supabase, Google Drive and Sheets, Groq speech-to-text, and AI analysis by NVIDIA Kimi first, then OpenRouter Nemotron (free).', ready['online'])}
+</div><p id="status">{"Currently running: " + MODES.get(current, current) + " · <a href='" + APP_URL + "/'>open dashboard</a>" if current else "No mode running yet."}</p>
 </main></body></html>'''
 
 
 def starting(mode):
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>TRUGVOX · Starting</title>
 <style>body{{margin:0;background:#090d15;color:#e4ecf8;font:16px system-ui;display:grid;place-items:center;min-height:100vh}}p{{color:#92a1b9}}</style></head>
-<body><main><h1>Starting {mode} mode…</h1><p id="s">Preparing the workspace.</p></main><script>
-const want={json.dumps(mode)};
+<body><main><h1>Starting {html.escape(MODES.get(mode, mode))}…</h1><p id="s">Preparing the workspace. Model 1 and Model 2 train on the labelled data first (under a minute).</p></main><script>
+const want={json.dumps('online' if mode == 'online' else 'offline')};
 async function poll(){{try{{const r=await fetch('/status');const s=await r.json();
 if(s.health&&s.health.mode===want){{location.href={json.dumps(APP_URL + '/')};return}}
 document.getElementById('s').textContent=s.running?'Starting services…':'The backend stopped. Return to the mode chooser and try again.';}}catch(e){{}}
@@ -155,8 +191,10 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', '0') or 0)
         fields = dict(part.split('=', 1) for part in self.rfile.read(min(length, 1024)).decode().split('&') if '=' in part)
         mode = fields.get('mode')
-        if mode not in ('online', 'offline'):
-            return self.send('Choose online or offline', 400, 'text/plain')
+        if mode == 'offline':
+            mode = 'model1'
+        if mode not in MODES:
+            return self.send('Choose Model 1, Model 2 or Online', 400, 'text/plain')
         backend.start(mode)
         self.send(starting(mode))
 
