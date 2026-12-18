@@ -108,7 +108,7 @@ class _Base:
 
 
 class Model1Engine(_Base):
-    """ZENITH v2 engine: TF-IDF char/word n-grams + linear models, trained at load time on the public labels."""
+    """ZENITH v5 engine: TF-IDF char/word n-grams + linear models, trained at load time on the public labels."""
 
     def __init__(self, model_dir, data_dir, taxonomy, code_sha256=None):
         super().__init__(taxonomy)
@@ -122,7 +122,7 @@ class Model1Engine(_Base):
         labelled = self.lib.labelled_frame(data)
         routable = self.lib.routable_flags(labelled, self.lib.resolve_store(labelled, self.stores))
         self.clf = self.lib.R5Classifier(data['taxonomy']).fit(labelled, routable)
-        self.version = 'model1-zenith-v2-' + digest[:12]
+        self.version = 'model1-zenith-v5-' + digest[:12]
 
     def _classify(self, text, payload):
         return self._classify_batch([text], payload)[0]

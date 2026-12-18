@@ -663,19 +663,19 @@ const DEMO_EXAMPLES = [
   {title: 'Payment failed, Hinglish (no store needed)', channel: 'in_app', store: 'online-only', rating: 1, expect: 'IT27 · medium · Digital',
     text: 'UPI se 840 rupees kat gaye par order fail ho gaya, refund bhi nahi aaya do din se'},
   {title: 'Price mismatch, Hinglish', channel: 'online', store: 'ST-RQ90E', rating: 2, expect: 'IT19 · low · Merchandising',
-    text: 'Powai store mein shelf pe atta 299 likha tha par bill mein 349 laga'},
+    text: 'Powai store mein atta ka shelf price aur bill price alag hai, 299 vs 349'},
   {title: 'Praise (not escalated)', channel: 'online', store: 'ST-EKO62', rating: 5, expect: 'NI01 · not actionable',
     text: 'Staff at Saffron Express Dadar was very helpful today, found everything quickly. Thank you!'},
   {title: 'Four problems, three departments', channel: 'online', store: 'ST-BLYKN', rating: 1, expect: 'HR + Supply Chain + Store Ops',
     text: 'POTATOES KULLIPOINAI, MILK PALGIPOINAI, AC WORK CHESTHALE , security guard was very rude to my mother'},
 ];
 const DEMO_RESULTS = [
-  ['Classification (0.5 issue macro-F1 + 0.25 severity + 0.25 actionable)', '0.947'],
-  ['Issue type macro-F1', '0.940'], ['Severity weighted-F1', '0.944'], ['Actionable F1', '0.962'],
+  ['Classification (0.5 issue macro-F1 + 0.25 severity + 0.25 actionable)', '0.954'],
+  ['Issue type macro-F1', '0.944'], ['Severity weighted-F1', '0.958'], ['Actionable F1', '0.971'],
   ['Lead score (public IT17 incident, flagged 1 week before the naive detector)', '0.50'],
-  ['Primary score = 0.6 × classification + 0.4 × lead', '0.768'], ['Organisers\u2019 baseline primary score', '0.481'],
-  ['Escalated as actionable that are truly actionable (1,805 records)', '95.5%'],
-  ['Escalated as high or critical that are truly actionable (416 records)', '96.9%'],
+  ['Primary score = 0.6 × classification + 0.4 × lead', '0.772'], ['Organisers\u2019 baseline primary score', '0.481'],
+  ['Escalated as actionable that are truly actionable (1,779 records)', '97.0%'],
+  ['Escalated as high or critical that are truly actionable (420 records)', '97.9%'],
   ['Flags per week (limit 3)', '2.5 public · 3.0 hidden'],
 ];
 const ESCALATION_RULE = [

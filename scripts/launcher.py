@@ -31,7 +31,7 @@ ONLINE_ONLY = ('GROQ_', 'NVIDIA_', 'OPENROUTER_', 'SUPABASE_', 'GOOGLE_', 'TRUGV
 MODES = {'model1': 'Offline · Model 1 (ZENITH rules)', 'model2': 'Offline · Model 2 (all Indian languages)', 'online': 'Online (API)'}
 MODELS = DATA / 'models'
 # Pinned offline models (code tree SHA-256; Model 2 classifier trained locally from that code).
-PINS = {'TRUGVOX_MODEL1_CODE_SHA256': 'fe35eea5d35965c3da4cf1bddd8129b913153f26e875def0dcbc237199781b85',
+PINS = {'TRUGVOX_MODEL1_CODE_SHA256': '1324dda08a5fc79877cd9bffc5f27bb438dae5071cffcac29eec8f9f2ad72813',
         'TRUGVOX_MODEL2_CODE_SHA256': 'be4069d6f6c884fab4045ce08611249738aea545c1005d915b3db3d539ff985d',
         'TRUGVOX_MODEL2_SHA256': 'd2fdb7da061e0772fc83f20ca0769056bf3bd36d8dbe739fe4826ae0912967d0'}
 LAST = DATA / 'launcher.json'

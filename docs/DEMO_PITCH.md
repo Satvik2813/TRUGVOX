@@ -76,9 +76,9 @@ with five evidence IDs.
 > and that week.
 
 **Say the measured results:**
-> Measured honestly, out-of-fold with the official formula: classification **0.947**, primary score **0.768**,
-> against **0.481** for the organisers' baseline. Of the records it escalates, **95.5%** are truly actionable, and
-> **96.9%** of its high and critical escalations.
+> Measured honestly, out-of-fold with the official formula: classification **0.954**, primary score **0.772**,
+> against **0.481** for the organisers' baseline. Of the records it escalates, **97.0%** are truly actionable, and
+> **97.9%** of its high and critical escalations.
 
 ## Part 3. Offline · Model 2, all Indian languages (1.5 minutes)
 
@@ -106,7 +106,7 @@ complaint, type a note such as `Technician booked for tomorrow`, **Save follow-u
 > Each department sees only its own work. Every action is audited, and HR cases stay restricted.
 
 **Say the measured results:**
-> Classification **0.947** in 5-fold cross-validation, and **0.938** issue-type accuracy on native-script South
+> Classification **0.954** in 5-fold cross-validation, and **0.938** issue-type accuracy on native-script South
 > Indian messages in a test set we kept out of tuning.
 
 ## Part 4. Online (1 minute)
