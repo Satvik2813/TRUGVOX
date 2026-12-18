@@ -25,6 +25,14 @@ class InferenceWorker:
         self.concurrency = max(1, int(concurrency)) if self.provider != 'local' else 1
         if self.provider != 'local' and mode != 'online':
             raise ValueError('Cloud analysis is only permitted in online mode')
+        # Offline, newest first: a live report is never stuck behind a bulk organizer import (the scan also stops
+        # at the first match). Online keeps first-come, first-served.
+        self.order = 'DESC' if mode == 'offline' else 'ASC'
+        if self.enabled and mode == 'offline' and db is not None:
+            # Offline analysis runs only in this process, serially: a lease still marked RUNNING belongs to a
+            # previous process that stopped mid-analysis, so make it claimable now instead of after its lease.
+            with db() as connection:
+                connection.execute("UPDATE jobs SET lease_until=0 WHERE kind='ANALYSIS' AND status='RUNNING'")
 
     def claim(self, cid=None):
         now = self.clock()
@@ -43,7 +51,8 @@ class InferenceWorker:
                   AND (json_extract(c.payload,'$.analysis_source') IS NOT 'transcript' OR t.result IS NOT NULL)
                   AND ((j.status IN ('BLOCKED','PENDING') AND j.next_attempt<=?)
                     OR (j.status='RUNNING' AND j.lease_until<=?))
-                ORDER BY j.rowid LIMIT 1""", (cid, cid, self.mode, now, now)).fetchone()
+                ORDER BY j.rowid """ + self.order + " LIMIT 1",
+                (cid, cid, self.mode, now, now)).fetchone()
             if row is None:
                 return None
             if row['attempts'] >= MAX_ATTEMPTS:

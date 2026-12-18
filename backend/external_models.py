@@ -87,12 +87,15 @@ class _Base:
     def analyze_feedback(self, text, payload):
         # The whole text gives the main (official) prediction; each clause is classified by the same model to find
         # other distinct problems, which are routed to their own departments with the clause as verbatim evidence.
-        result = self._result(text, *self._classify(text, payload))
         spans = clauses(text)
+        parts = [text] + ([text[start:end] for start, end in spans] if len(spans) >= 2 else [])
+        batch = getattr(self, '_classify_batch', None)
+        outputs = batch(parts, payload) if batch else [self._classify(part, payload) for part in parts]
+        result = self._result(text, *outputs[0])
         if len(spans) >= 2:
             candidates = []
-            for start, end in spans:
-                part = self._result(text[start:end], *self._classify(text[start:end], payload))
+            for (start, end), output in zip(spans, outputs[1:]):
+                part = self._result(text[start:end], *output)
                 # A short clause is rarely "specific" on its own; when the whole complaint is specific and routable,
                 # its other operational problems are routed too (as in online mode).
                 part['actionable'] = part['actionable'] or bool(result['actionable'] and part['owner_department'])
@@ -122,13 +125,23 @@ class Model1Engine(_Base):
         self.version = 'model1-zenith-v2-' + digest[:12]
 
     def _classify(self, text, payload):
-        df = self._frame(text, payload)
+        return self._classify_batch([text], payload)[0]
+
+    def _classify_batch(self, texts, payload):
+        # One call for the whole message and its clauses: rows are predicted independently, so the labels are the
+        # same as classifying each text on its own, only faster.
+        import pandas as pd
+        df = pd.concat([self._frame(text, payload) for text in texts], ignore_index=True)
+        df['feedback_id'] = [f'TRUGVOX-{i + 1}' for i in range(len(texts))]
         routable = self.lib.resolve_store(df, self.stores).notna().to_numpy()
-        row = self.clf.predict(df, routable).iloc[0]
-        scores = self.clf.m_type.decision_function(self.clf.feat.transform(self.lib.model_text(df)))[0]
-        top = sorted(scores, reverse=True)
-        confidence = 1 / (1 + math.exp(-2 * (top[0] - top[1]))) if len(top) > 1 else 1.0
-        return row, confidence, None, bool(routable[0])
+        rows = self.clf.predict(df, routable)
+        scores = self.clf.m_type.decision_function(self.clf.feat.transform(self.lib.model_text(df)))
+        out = []
+        for i in range(len(texts)):
+            top = sorted(scores[i], reverse=True)
+            confidence = 1 / (1 + math.exp(-2 * (top[0] - top[1]))) if len(top) > 1 else 1.0
+            out.append((rows.iloc[i], confidence, None, bool(routable[i])))
+        return out
 
 
 class Model2Engine(_Base):

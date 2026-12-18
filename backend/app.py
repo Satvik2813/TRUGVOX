@@ -786,14 +786,20 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @asynccontextmanager
     async def delivery_lifespan(app):
         stop = asyncio.Event()
-        async def loop(engines):
+        async def loop(engines, drain=False):
             while not stop.is_set():
+                busy = False
                 for engine in engines:
                     try:
-                        await asyncio.to_thread(engine.run_once)
+                        busy = await asyncio.to_thread(engine.run_once) == 'DONE' or busy
                     except Exception:
                         # Worker recovery is independent; never block the other engine or local UI.
                         pass
+                if drain and busy:
+                    # Offline analysis is local: keep working through a queue (e.g. an organizer import)
+                    # instead of pausing between records. Cloud providers keep the pause.
+                    await asyncio.sleep(0)
+                    continue
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=2)
                 except TimeoutError:
@@ -802,7 +808,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
         if worker.enabled or transcription.enabled:
             tasks.append(asyncio.create_task(loop((worker, transcription, workspace_sync, results_worker))))
         if inference.enabled:
-            tasks.extend(asyncio.create_task(loop((inference,))) for _ in range(inference.concurrency))
+            tasks.extend(asyncio.create_task(loop((inference,), drain=mode == 'offline')) for _ in range(inference.concurrency))
         realtime_task = asyncio.create_task(realtime.run()) if realtime.cloud else None
         try:
             yield

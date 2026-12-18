@@ -135,3 +135,26 @@ def test_near_duplicate_reports_are_matched_across_channels(tmp_path):
     assert {pairs[0]['first']['id'], pairs[0]['second']['id']} == set(ids[:2])
     decision = {'first':ids[0],'second':ids[2],'version':0,'state':'LINKED','note':'Not the same'}
     assert caller.post('/api/v1/duplicates/decision', headers=admin, json=decision).status_code == 422
+
+
+def test_live_feedback_is_analysed_before_a_bulk_organizer_import(tmp_path, monkeypatch):
+    stores = tmp_path / 'stores.csv'
+    stores.write_text('store_id,store_name,region\nS1,Test Store,West\n')
+    monkeypatch.setenv('TRUGVOX_STORE_MASTER', str(stores))
+    monkeypatch.setenv('TRUGVOX_MODE', 'offline')
+
+    class Engine:
+        provider = 'local'
+        version = 'test'
+        def analyze_feedback(self, text, payload):
+            raise AssertionError('not called by claim')
+
+    app = create_app(tmp_path, 'operator', intelligence_engine=Engine())
+    client = TestClient(app)
+    admin = {'Authorization': 'Bearer operator'}
+    assert client.post('/api/v1/import/organizer', headers=admin,
+                       files={'file': ('feedback.csv', (HEADER + FIRST + SECOND).encode())}).status_code == 201
+    live = client.post('/api/v1/customer/online', json={'text': 'Freezer broken today', 'rating': 1, 'store': 'S1'},
+                       headers={'Idempotency-Key': 'live-1'}).json()['feedback_id']
+    job = app.state.inference_worker.claim()
+    assert job is not None and job['complaint_id'] == live
