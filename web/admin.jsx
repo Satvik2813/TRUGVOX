@@ -942,8 +942,6 @@ function Workspace({token, identity, health, lock}) {
   const [eyebrow, heading, description] = PAGES[route.view];
   const View = VIEWS[route.view];
   const online = health?.mode === 'online';
-  const offlineModel = (health?.analysis_model || '').startsWith('model1') ? 'Model 1 (ZENITH rules)' : (health?.analysis_model || '').startsWith('model2') ? 'Model 2 (all Indian languages)' : 'Local model';
-  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model', hybrid: 'Local model + free cloud model', api: 'API: NVIDIA Kimi → OpenRouter (free)'})[health?.analysis_provider] || (health?.analysis_model ? 'API: Kimi → OpenRouter' : null) || offlineModel : offlineModel;
   return <App.Provider value={ctx}>
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">
@@ -966,7 +964,6 @@ function Workspace({token, identity, health, lock}) {
         {health?.launcher_url && <a className="mode-switch" href={health.launcher_url} title="Choose Online or Offline mode">⇄ Switch mode</a>}
         <button type="button" title="Toggle color theme" aria-label="Toggle color theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>☼</button></div></header>
     <div className="context-strip"><strong>◇  {online ? 'ONLINE MODE' : 'OFFLINE MODE'}</strong><span>{online ? 'Supabase, Google Drive/Sheets, Groq transcription and NVIDIA analysis' : 'SQLite, local files and the local model · no cloud requests'}</span></div>
-    <div className="context-strip model-strip"><strong>{model + (health?.inference === 'CONFIGURED' ? ' configured' : ' unavailable')}</strong><span>{health?.reason}</span></div>
     <main id="main" className="workspace-main">
       <div className={route.view === 'Overview' ? 'page-heading workspace-hero' : 'page-heading'}><div><small className="eyebrow">{eyebrow}</small><h1>{heading}</h1><p>{description}</p></div>
         <div className="heading-actions"><button type="button" onClick={() => setWorkspaceVersion(v => v + 1)}>⟳  Refresh</button>
