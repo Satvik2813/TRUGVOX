@@ -350,6 +350,14 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     def customer_css():
         return FileResponse(ROOT / 'web' / 'customer.css', media_type='text/css')
 
+    @app.get('/brand.css', include_in_schema=False)
+    def brand_style():
+        return FileResponse(ROOT / 'web' / 'brand.css', media_type='text/css')
+
+    @app.get('/brand/{asset}', include_in_schema=False)
+    def brand_asset(asset: Literal['icon.png', 'wordmark.png']):
+        return FileResponse(ROOT / 'web' / 'brand' / asset, media_type='image/png')
+
     @app.get('/departments')
     def department_portal():
         return FileResponse(ROOT / 'web' / 'department.html')

@@ -63,6 +63,8 @@ def package(submission, destination, team_id):
                     output.write(path, 'FULL_CODE/' + path.relative_to(ROOT).as_posix())
         for bundle in sorted((ROOT / 'web' / 'dist').glob('*.js')):
             output.write(bundle, 'FULL_CODE/web/dist/' + bundle.name)
+        for asset in ('icon.png', 'wordmark.png'):
+            output.write(ROOT / 'web' / 'brand' / asset, 'FULL_CODE/web/brand/' + asset)
     return archive
 
 

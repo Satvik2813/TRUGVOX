@@ -198,10 +198,16 @@ function StandalonePortal() {
   }
 
   return <>
-    <header><a href="/">Saffron Retail Group<small> · TRUGVOX</small></a><nav><a href="/">Admin dashboard</a></nav></header>
-    <main id="department-page">
-      <h1>Department Portal</h1>
-      <p>Review assigned complaints and record their progress.</p>
+    <header className="portal-header">
+      <a className="portal-brand" href="/"><img src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154" /><span>Saffron Retail Group</span></a>
+      <nav aria-label="Workspace"><a href="/">Admin dashboard <span aria-hidden="true">↗</span></a></nav>
+    </header>
+    <main id="department-page" className="department-page">
+      <div className="department-masthead">
+        <div><p className="brand-kicker">Complaint follow-up</p><h1>Department Portal</h1>
+          <p>Review assigned complaints and record their progress.</p></div>
+        <img src="/brand/icon.png" alt="" width="310" height="320" />
+      </div>
       {!session ? <form method="post" onSubmit={login}>
         {hosted && <label>Account email<input type="email" name="email" autoComplete="username" required /></label>}
         <label>{hosted ? 'Supabase account password' : 'Department access token'}

@@ -1,0 +1,550 @@
+/* Shared TRUGVOX theme. The wordmark stays on its original warm paper. */
+:root {
+  --ink: #081a36;
+  --navy: #0b203f;
+  --navy-raised: #132d51;
+  --paper: #fbf8f3;
+  --saffron: #f59743;
+  --saffron-deep: #a44808;
+  --focus: #b45610;
+  --warm-line: #e5ded3;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(.2,.75,.25,1);
+}
+
+@keyframes panel-enter {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes signal-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.brand-kicker {
+  margin: 0 0 13px;
+  color: var(--saffron);
+  font: 700 .7rem/1.4 var(--font);
+  text-transform: uppercase;
+  letter-spacing: .17em;
+}
+.trugvox-admin,
+.trugvox-portal,
+.trugvox-launcher {
+  font-family: var(--font);
+}
+.trugvox-admin :is(button,a,input,textarea,select):focus-visible,
+.trugvox-portal :is(button,a,input,textarea,select):focus-visible,
+.trugvox-launcher :is(button,a):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.trugvox-admin :is(button,a),
+.trugvox-portal :is(button,a),
+.trugvox-launcher :is(button,a) {
+  transition: background-color .18s var(--ease), color .18s var(--ease),
+              border-color .18s var(--ease), box-shadow .18s var(--ease);
+}
+
+/* Operations workspace */
+body.trugvox-admin {
+  color-scheme: dark;
+  --bg: #0b172a;
+  --panel: #111f34;
+  --surface2: #172a43;
+  --sidebar: #091a34;
+  --line: #32445e;
+  --text: #f6f2ec;
+  --muted: #b2bfd0;
+  --blue: #ffad69;
+  --soft-blue: #392e32;
+  --green: #79daba;
+  --red: #ff9691;
+  --card-shadow: 0 10px 23px #05112730;
+  --rail: 248px;
+  background: var(--bg);
+  font-size: 14px;
+}
+body.trugvox-admin.light {
+  color-scheme: light;
+  --bg: #f5f1ea;
+  --panel: #fffefa;
+  --surface2: #f7f3eb;
+  --line: #e5ddd0;
+  --text: #081a36;
+  --muted: #526179;
+  --blue: #a44808;
+  --soft-blue: #f5e5d5;
+  --green: #157857;
+  --red: #a32b30;
+  --card-shadow: 0 10px 27px #141e3610;
+}
+.trugvox-admin .app-sidebar {
+  --line: #29415f;
+  --muted: #acbfd6;
+  --text: #f9f5ed;
+  --surface2: #172e4d;
+  --green: #74d4ac;
+  width: var(--rail);
+  padding: 24px 16px 0;
+  background: linear-gradient(158deg, #112c50, var(--sidebar) 48%);
+  border: 0;
+  box-shadow: 6px 0 30px #07162a18;
+  color: var(--text);
+  scrollbar-width: thin;
+  scrollbar-color: #395475 transparent;
+}
+.trugvox-admin .app-brand {
+  justify-content: center;
+  min-height: 49px;
+  margin: 0 2px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--paper);
+}
+.workspace-wordmark { display: block; width: 164px; height: auto; max-width: 100%; }
+.workspace-mark { display: none; width: 32px; height: auto; }
+.trugvox-admin .org-box {
+  margin: 23px 0 21px;
+  min-height: 59px;
+  background: #091a346a;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.trugvox-admin .org-icon { color: #ffc490; border-color: #835937; background: #533c33; }
+.trugvox-admin .nav-label { margin: 17px 10px 5px; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
+.trugvox-admin .app-sidebar .ops-tabs button {
+  min-height: 37px;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 8px;
+  color: #cbdaeb;
+}
+.trugvox-admin .app-sidebar .ops-tabs button::before {
+  display: block !important;
+  flex: 0 0 18px;
+  color: #a8bcd5;
+  font-size: 16px;
+}
+.trugvox-admin .app-sidebar .ops-tabs button.active {
+  border-color: #8d5f3e;
+  color: #ffe5c9;
+  background: #473431;
+  box-shadow: inset 3px 0 var(--saffron);
+}
+.trugvox-admin .app-sidebar .ops-tabs button.active::before { color: #ffb573; }
+.trugvox-admin .sidebar-user button { color: #ccdaeb; }
+.trugvox-admin .avatar { background: #203955; color: #f5dfc7; }
+.trugvox-admin header.app-topbar {
+  height: 62px;
+  margin-left: var(--rail);
+  padding-inline: clamp(18px, 3vw, 46px);
+  background: var(--panel);
+}
+.trugvox-admin .breadcrumb,
+.trugvox-admin .top-actions { font-size: 12px; }
+.trugvox-admin .breadcrumb { gap: 12px; }
+.trugvox-admin .breadcrumb strong { font-weight: 650; }
+.trugvox-admin .context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  margin-left: var(--rail);
+  padding: 7px clamp(18px, 3vw, 46px);
+  background: var(--bg);
+}
+.trugvox-admin .context-strip strong {
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 700;
+}
+.trugvox-admin .workspace-main {
+  margin-left: var(--rail);
+  padding: clamp(18px, 3vw, 42px) clamp(18px, 3vw, 46px);
+}
+.trugvox-admin .page-heading { margin-bottom: 22px; }
+.trugvox-admin .page-heading h1 {
+  font-weight: 730;
+  font-size: clamp(30px, 3.5vw, 49px);
+  line-height: 1.07;
+  letter-spacing: -.047em;
+}
+.trugvox-admin .page-heading p { font-size: 14px; }
+.trugvox-admin .eyebrow { font-size: 10px; color: var(--blue); font-weight: 700; letter-spacing: .13em; }
+.trugvox-admin .workspace-hero,
+.trugvox-admin .login-brand,
+.trugvox-portal .intake-intro,
+.trugvox-portal .department-masthead {
+  background-color: var(--ink);
+  background-image: repeating-linear-gradient(137deg, transparent 0 45px, #a4bdd017 46px 47px, transparent 48px 91px),
+                    radial-gradient(ellipse at 100% 0, #244369 0, transparent 65%);
+  border: 1px solid #223b59;
+  color: #fff9ef;
+  overflow: hidden;
+}
+.trugvox-admin .workspace-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 162px;
+  padding: 27px clamp(18px, 3vw, 39px);
+  border-radius: 18px;
+  box-shadow: 0 12px 30px #061a3526;
+}
+.trugvox-admin .workspace-hero::before,
+.trugvox-admin .login-brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: -95px;
+  top: -138px;
+  width: 365px;
+  aspect-ratio: 1;
+  border: 1px solid #f8aa6655;
+  border-radius: 50%;
+  box-shadow: 0 0 0 28px #f8aa661d, 0 0 0 57px #f8aa6610;
+  pointer-events: none;
+}
+.trugvox-admin .workspace-hero p,
+.trugvox-admin .login-brand p:not(.brand-kicker) { color: #c7d5e7; }
+.trugvox-admin .workspace-hero .eyebrow { color: #ffba7d; }
+.trugvox-admin .workspace-hero .eyebrow::before { color: #ffba7d; }
+.trugvox-admin .workspace-hero button:not(.primary) {
+  border-color: #5a7395;
+  background: #152d4e;
+  color: #fff9ef;
+}
+.trugvox-admin .workspace-hero button:not(.primary):hover { background: #28466c; }
+.trugvox-admin .primary,
+.trugvox-portal button,
+.trugvox-launcher button {
+  background: var(--saffron) !important;
+  border: 1px solid #dc7828 !important;
+  color: var(--ink) !important;
+  font-weight: 720;
+}
+.trugvox-admin .primary:hover:not(:disabled),
+.trugvox-portal button:hover:not(:disabled),
+.trugvox-launcher button:hover:not(:disabled) {
+  background: #ffb576 !important;
+  box-shadow: 0 5px 18px #b959242b;
+}
+.trugvox-admin .workspace-main button,
+.trugvox-admin .evidence-dialog button { border-radius: 8px; min-height: 34px; }
+.trugvox-admin .workspace-main button:not(.primary):not(.text-action):hover:not(:disabled),
+.trugvox-admin .evidence-dialog button:not(.primary):hover:not(:disabled) { border-color: var(--blue); }
+.trugvox-admin .workspace-main .workspace-view { animation: panel-enter .32s var(--ease) both; }
+.trugvox-admin .workspace-main .overview-view { padding: 0; background: none; border: 0; }
+.trugvox-admin .workspace-main section,
+.trugvox-admin .workspace-main .card,
+.trugvox-admin .evidence-dialog { border-radius: 14px; }
+.trugvox-admin .workspace-main .overview-filters,
+.trugvox-admin .workspace-main .chart-panel,
+.trugvox-admin .workspace-main .card,
+.trugvox-admin .workspace-main .overview-investigations,
+.trugvox-admin .workspace-main .ops-panel { box-shadow: var(--card-shadow); }
+.trugvox-admin .workspace-main .card { border-top: 2px solid color-mix(in srgb, var(--blue) 52%, var(--line)); }
+.trugvox-admin .workspace-main .card.risk { border-top-color: var(--red); }
+.trugvox-admin .workspace-main .card::after { content: none; }
+.trugvox-admin .workspace-main .card small { font-size: 12px; font-weight: 650; }
+.trugvox-admin .card .metric-detail { font-size: 11px; }
+.trugvox-admin .card .value { font-size: clamp(26px, 3vw, 37px); font-variant-numeric: tabular-nums; font-weight: 720; }
+.trugvox-admin .review-callout {
+  background: color-mix(in srgb, var(--soft-blue) 50%, var(--panel));
+  border-color: color-mix(in srgb, var(--blue) 30%, var(--line));
+}
+.trugvox-admin .panel-head h2 { font-size: 17px; }
+.trugvox-admin .panel-head p,
+.trugvox-admin .review-callout p { font-size: 12px; }
+.trugvox-admin .workspace-main select,
+.trugvox-admin .workspace-main input,
+.trugvox-admin .workspace-main textarea { border-radius: 8px; }
+.trugvox-admin .app-footer,
+.trugvox-admin .text-action { font-size: 11px; }
+.trugvox-admin .text-action { color: var(--blue); font-weight: 650; }
+.trugvox-admin .channel-track,
+.trugvox-admin .bar { height: 6px; border-radius: 99px; overflow: hidden; }
+.trugvox-admin :is(.channel-track,.bar)>span {
+  background: linear-gradient(90deg, #ba5920, #f59743);
+  transform-origin: left;
+  animation: signal-grow .55s var(--ease) both;
+}
+
+/* Main sign-in */
+.trugvox-admin .login-page {
+  display: grid;
+  grid-template-columns: 1.07fr 1fr;
+  align-items: stretch;
+  gap: 0;
+  width: min(930px, calc(100% - 44px));
+  min-height: 0;
+  max-width: none;
+  margin: clamp(35px, 11vh, 105px) auto 30px;
+  padding: 0;
+  border-radius: 21px;
+  box-shadow: 0 22px 65px #091a3528;
+  animation: panel-enter .44s var(--ease) both;
+}
+.trugvox-admin .login-brand {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(36px, 9vh, 79px);
+  justify-content: space-between;
+  padding: clamp(24px, 4.7vw, 56px);
+  border-radius: 21px 0 0 21px;
+}
+.trugvox-admin .login-brand>img {
+  width: min(100%, 252px);
+  height: auto;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--paper);
+}
+.trugvox-admin .login-brand h1 {
+  margin: 0 0 16px;
+  font-size: clamp(39px, 6vw, 72px);
+  letter-spacing: -.065em;
+  line-height: .98;
+}
+.trugvox-admin .login-brand p { max-width: 32ch; font-size: 15px; }
+.trugvox-admin .login-brand .brand-kicker { font-size: 10px; }
+.trugvox-admin .login-page #login {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: clamp(23px, 4vw, 48px);
+  border-radius: 0 21px 21px 0;
+  border-left: 0;
+}
+.trugvox-admin #login h2 { font-size: 25px; letter-spacing: -.035em; }
+.trugvox-admin #login form { margin: 24px 0 15px; }
+.trugvox-admin #login input { padding: 11px 13px; border-radius: 8px; }
+.trugvox-admin #login .primary { width: 100%; padding: 11px; border-radius: 8px; }
+.trugvox-admin .login-help { font-size: 12px; }
+.trugvox-admin .login-links { display: flex; gap: 0; margin: 24px 0 0; }
+.trugvox-admin .login-links a {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1 1 9rem;
+  align-items: center;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.trugvox-admin .login-links a:hover { color: var(--blue); background: var(--surface2); }
+.trugvox-admin .login-status { color: var(--red); }
+
+/* Feedback and department portals */
+body.trugvox-portal,
+body.trugvox-launcher {
+  color-scheme: light;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 0 30%, #f2e7d6 0, transparent 50%), #f6f1e8;
+  color: var(--ink);
+}
+.trugvox-portal .portal-header {
+  align-items: center;
+  gap: 14px 30px;
+  padding: 17px max(22px, calc((100vw - 1140px) / 2));
+  background: var(--ink);
+  border-bottom: 2px solid #ec924b;
+}
+.trugvox-portal .portal-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.trugvox-portal .portal-brand img {
+  display: block;
+  width: 124px;
+  height: auto;
+  padding: 6px;
+  border-radius: 5px;
+  background: var(--paper);
+}
+.trugvox-portal .portal-brand span { color: #d2deee; }
+.trugvox-portal .portal-header nav { gap: 4px 9px; }
+.trugvox-portal .portal-header nav a {
+  padding: 7px 10px;
+  color: #deebfa;
+  font-size: 13px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.trugvox-portal .portal-header nav a:hover,
+.trugvox-portal .portal-header nav a[aria-current] {
+  background: #3d302e;
+  color: #ffd5ad;
+}
+.trugvox-portal .intake-page {
+  display: grid;
+  grid-template-columns: .84fr 1.16fr;
+  width: min(1020px, calc(100% - 44px));
+  max-width: none;
+  margin: clamp(26px, 7vw, 82px) auto;
+  padding: 0;
+  border-radius: 21px;
+  border: 1px solid var(--warm-line);
+  background: #fffefa;
+  overflow: hidden;
+  box-shadow: 0 18px 50px #34271b15;
+  animation: panel-enter .4s var(--ease) both;
+}
+.trugvox-portal .intake-intro {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  padding: clamp(25px, 5vw, 54px);
+  border: 0;
+}
+.trugvox-portal .intake-intro h1,
+.trugvox-portal .department-masthead h1 {
+  font-size: clamp(35px, 5vw, 58px);
+  font-weight: 740;
+  line-height: 1.05;
+  letter-spacing: -.055em;
+}
+.trugvox-portal .intake-intro p:not(.brand-kicker),
+.trugvox-portal .department-masthead p:not(.brand-kicker) { color: #c8d7ea; }
+.trugvox-portal .intake-mark,
+.trugvox-portal .department-masthead img {
+  width: clamp(56px, 9vw, 93px);
+  height: auto;
+  border-radius: 13px;
+  box-shadow: 0 14px 34px #0004;
+}
+.trugvox-portal .intake-mark { margin-top: clamp(18px, 5vw, 49px); }
+.trugvox-portal .intake-form {
+  gap: 18px;
+  align-content: start;
+  padding: clamp(24px, 4.8vw, 50px);
+  margin: 0;
+}
+.trugvox-portal form label { font-size: 14px; color: #253650; }
+.trugvox-portal :is(input:not([type=checkbox]),select,textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  border-color: #cfc6b7;
+  border-radius: 8px;
+  background: #fbf9f4;
+  color: var(--ink);
+}
+.trugvox-portal select,
+.trugvox-portal input:not([type=file],[type=checkbox]) { min-height: 44px; }
+.trugvox-portal textarea { min-height: 135px; }
+.trugvox-portal form button { min-height: 42px; padding-inline: 20px; border-radius: 8px; }
+.trugvox-portal #status:empty { display: none; }
+.trugvox-portal #status:not(:empty) {
+  padding: 11px 14px;
+  border-inline-start: 3px solid #b65b1b;
+  background: #f9f0e2;
+  border-radius: 4px;
+}
+.trugvox-portal .department-page {
+  max-width: min(1040px, calc(100% - 44px));
+  padding: 0 0 25px;
+  margin: clamp(26px, 6vw, 67px) auto;
+  border: 1px solid var(--warm-line);
+  background: #fffefa;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 18px 50px #34271b15;
+  animation: panel-enter .38s var(--ease) both;
+}
+.trugvox-portal .department-masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: clamp(22px, 4.4vw, 48px);
+  border-width: 0 0 2px;
+  border-bottom-color: #eb934c;
+}
+.trugvox-portal .department-masthead p:last-child { margin-bottom: 0; }
+.trugvox-portal .department-page > :is(form, button, p, .department-workspace) {
+  margin-inline: clamp(20px, 4.4vw, 48px);
+}
+.trugvox-portal .department-page > form { max-width: 375px; }
+.trugvox-portal .department-page > button { margin-top: 22px; }
+.trugvox-portal .department-list article,
+.trugvox-portal .department-case,
+.trugvox-admin .department-list article,
+.trugvox-admin .department-case {
+  border-color: var(--line, var(--warm-line));
+  border-radius: 10px;
+}
+.trugvox-portal .department-list article { background: #fbf9f4; }
+.trugvox-portal .department-case,
+.trugvox-admin .department-case { animation: panel-enter .23s var(--ease) both; }
+
+/* Local mode chooser */
+.trugvox-launcher .launcher-brand { display: block; width: 164px; height: auto; }
+.trugvox-launcher .launcher-masthead {
+  padding: clamp(22px, 5vw, 45px);
+  border-radius: 17px;
+  border-bottom: 3px solid var(--saffron);
+  background: linear-gradient(140deg, var(--ink), #183a62);
+  color: #fff9ef;
+  animation: panel-enter .32s var(--ease) both;
+}
+.trugvox-launcher .launcher-masthead h1 { margin-top: 22px; }
+.trugvox-launcher .launcher-masthead p { color: #cfdaea; margin-bottom: 0; }
+.trugvox-launcher .card {
+  animation: panel-enter .38s var(--ease) both;
+  transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+}
+.trugvox-launcher .card:nth-child(2) { animation-delay: .05s; }
+.trugvox-launcher .card:nth-child(3) { animation-delay: .1s; }
+.trugvox-launcher .card:focus-within,
+.trugvox-launcher .card:hover { border-color: #bd835b; box-shadow: 0 10px 26px #341f1014; }
+
+@media (max-width: 1050px) {
+  body.trugvox-admin { --rail: 205px; }
+  .workspace-wordmark { width: 141px; }
+}
+@media (max-width: 800px) {
+  body.trugvox-admin { --rail: 64px; }
+  .trugvox-admin .app-sidebar { padding: 18px 8px 0; }
+  .trugvox-admin .app-brand { min-height: 40px; margin: 0; padding: 4px; }
+  .workspace-wordmark { display: none; }
+  .workspace-mark { display: block; }
+  .trugvox-admin .app-sidebar .ops-tabs button { font-size: 0; }
+  .trugvox-admin .app-sidebar .ops-tabs button::before { font-size: 18px; }
+  .trugvox-admin .workspace-main .chart-panel { min-height: 240px; }
+  .trugvox-admin .workspace-hero { min-height: 0; }
+}
+@media (max-width: 650px) {
+  .trugvox-admin .login-page { grid-template-columns: 1fr; width: calc(100% - 26px); margin-top: 18px; }
+  .trugvox-admin .login-brand { gap: 24px; border-radius: 16px 16px 0 0; }
+  .trugvox-admin .login-page #login { border-left: 1px solid var(--line); border-top: 0; border-radius: 0 0 16px 16px; }
+  .trugvox-admin .workspace-main { padding-inline: 12px; }
+  .trugvox-admin .workspace-main .ops-panel { padding-inline: 12px; }
+  .trugvox-admin .workspace-main .card { min-height: 110px; padding: 12px; }
+  .trugvox-portal .intake-page { grid-template-columns: 1fr; width: calc(100% - 24px); }
+  .trugvox-portal .intake-intro { border-bottom: 2px solid #eb934c; }
+  .trugvox-portal .intake-intro .intake-mark { display: none; }
+  .trugvox-portal .department-page { max-width: calc(100% - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trugvox-admin *,
+  .trugvox-portal *,
+  .trugvox-launcher * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media print {
+  body.trugvox-admin, body.trugvox-portal {
+    --bg: white; --panel: white; --text: black; --line: #ddd; --muted: #444;
+    color: black; background: white;
+  }
+  .trugvox-admin .workspace-main { margin: 0; padding: 0; }
+  .trugvox-admin .workspace-main :is(.overview-filters,.chart-panel,.card,.ops-panel),
+  .trugvox-portal :is(.department-page,.intake-page) { box-shadow: none; }
+}

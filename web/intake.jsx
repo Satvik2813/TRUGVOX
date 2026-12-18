@@ -159,16 +159,22 @@ function Intake({config, pathname}) {
   }
 
   return <>
-    <header>
-      <a href={internal ? '/' : '/feedback/online'}>Saffron Retail<small> · feedback by TRUGVOX</small></a>
+    <header className="portal-header">
+      <a className="portal-brand" href={internal ? '/' : '/feedback/online'}>
+        <img src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154" /><span>Saffron Retail Group</span>
+      </a>
       <nav aria-label={internal ? 'Staff submission portals' : 'Feedback channels'}>
         {nav.map(([url, label]) => <a href={url} key={url} aria-current={pathname === url ? 'page' : undefined}>{label}</a>)}
       </nav>
     </header>
-    <main>
-      <h1>{config.title}</h1>
-      <p>{allowsRecording ? 'Submit a transcript or a WAV recording for transcription.' : config.intro}</p>
-      <form method="post" onSubmit={submit}>
+    <main className="intake-page">
+      <div className="intake-intro">
+        <p className="brand-kicker">{internal ? 'Staff feedback' : 'Customer feedback'}</p>
+        <h1>{config.title}</h1>
+        <p>{allowsRecording ? 'Submit a transcript or a WAV recording for transcription.' : config.intro}</p>
+        <img className="intake-mark" src="/brand/icon.png" alt="" width="310" height="320" />
+      </div>
+      <form className="intake-form" method="post" onSubmit={submit}>
         {internal && <Credentials hosted={hosted} />}
         <StoreSelect name={internal ? 'store_id' : 'store'} stores={stores}
           onChange={event => setSelection(event.target.value)} />
@@ -196,7 +202,7 @@ function Intake({config, pathname}) {
         {internal && <label className="inline-field">
           <input type="checkbox" name="sensitive_hr" value="true" /> Restricted HR evidence
         </label>}
-        <button type="submit" disabled={busy || (internal && (!health || !stores.length))}>Submit feedback</button>
+        <button type="submit" disabled={busy || (internal && (!health || !stores.length))}>{busy ? 'Saving…' : 'Submit feedback'}</button>
         <p id="status" role="status">{status}</p>
       </form>
     </main>

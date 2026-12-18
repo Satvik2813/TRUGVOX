@@ -15,7 +15,7 @@ const statusLabel = r => r.review ? 'Human reviewed' : r.analyzed ? 'Analyzed' :
 const pct = v => v == null ? '—' : (100 * v).toFixed(1) + '%';
 
 const PAGES = {
-  'Overview': ['OPERATIONAL OVERVIEW', 'Every signal. Accountable action.', 'A connected view of reported issues, original evidence, and operational response.'],
+  'Overview': ['SAFFRON RETAIL GROUP', 'Operations overview', 'Track feedback, review priority cases, and follow up on store issues.'],
   'Channel dashboards': ['FEEDBACK CHANNELS', 'Channel dashboards', 'Volume, ratings and recent records for each of the four official channels.'],
   'Cloud results': ['ONLINE MODE', 'Cloud results', 'Processed results read back from Supabase under row-level security.'],
   'Online reviews': ['FEEDBACK INTAKE', 'Online reviews', 'Preserve the customer’s original review and turn it into a traceable operational report.'],
@@ -905,7 +905,7 @@ function Workspace({token, identity, health, lock}) {
   const [message, setMessage] = useState('Local workspace unlocked');
   const [evidence, setEvidence] = useState(null);
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
-  const [theme, setTheme] = useState(() => { try { return localStorage.getItem('trugvox-theme') || 'dark'; } catch { return 'dark'; } });
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem('trugvox-theme') || 'light'; } catch { return 'light'; } });
   useEffect(() => { document.body.classList.toggle('light', theme === 'light'); try { localStorage.setItem('trugvox-theme', theme); } catch {} }, [theme]);
   useEffect(() => { document.title = route.view + ' | TRUGVOX'; }, [route.view]);
   useEffect(() => {
@@ -944,7 +944,7 @@ function Workspace({token, identity, health, lock}) {
   return <App.Provider value={ctx}>
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">
-      <a className="app-brand" href="/" onClick={e => { e.preventDefault(); show('Overview'); }}><span className="brand-icon">∿</span><div><strong>TRUGVOX</strong><small>RETAIL INTELLIGENCE</small></div></a>
+      <a className="app-brand" href="/" onClick={e => { e.preventDefault(); show('Overview'); }}><img className="workspace-wordmark" src="/brand/wordmark.png" alt="TRUGVOX" /><img className="workspace-mark" src="/brand/icon.png" alt="TRUGVOX" /></a>
       <div className="org-box"><span className="org-icon">SR</span><div>Saffron Retail Group<small>{online ? 'Supabase · Google · APIs' : 'Offline-first operations'}</small></div><span className="status-dot" /></div>
       <nav className="ops-tabs">{GROUPS.map(([label, items]) => <React.Fragment key={label}>
         <div className="nav-label nav-group-label">{label}</div>
@@ -964,19 +964,19 @@ function Workspace({token, identity, health, lock}) {
         <button type="button" title="Toggle color theme" aria-label="Toggle color theme" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>☼</button></div></header>
     <div className="context-strip"><strong>◇  {online ? 'ONLINE MODE' : 'OFFLINE MODE'}</strong><span>{online ? 'Supabase, Google Drive/Sheets, Groq transcription and NVIDIA analysis' : 'SQLite, local files and the local model · no cloud requests'}</span></div>
     <div className="context-strip model-strip"><strong>{model + (health?.inference === 'CONFIGURED' ? ' configured' : ' unavailable')}</strong><span>{health?.reason}</span></div>
-    <main id="main">
-      <div className="page-heading"><div><small className="eyebrow">{eyebrow}</small><h1>{heading}</h1><p>{description}</p></div>
+    <main id="main" className="workspace-main">
+      <div className={route.view === 'Overview' ? 'page-heading workspace-hero' : 'page-heading'}><div><small className="eyebrow">{eyebrow}</small><h1>{heading}</h1><p>{description}</p></div>
         <div className="heading-actions"><button type="button" onClick={() => setWorkspaceVersion(v => v + 1)}>⟳  Refresh</button>
           <button type="button" className="primary" disabled={identity.role === 'viewer'} onClick={() => show('Internal feedback')}>＋  New report</button></div></div>
       <p id="message" role="status" aria-live="polite">{message}</p>
       <p id="access-label"><small>Signed in as {identity.id} · {identity.role} · Regions: {identity.regions.join(', ') || 'all'} · Stores: {identity.stores.join(', ') || 'all'} · HR: {identity.hr_access ? 'authorized' : 'restricted'}</small></p>
-      <section className={route.view === 'Overview' ? '' : 'ops-panel'} key={route.view + workspaceVersion}>
+      <section className={route.view === 'Overview' ? 'workspace-view overview-view' : 'workspace-view ops-panel'} key={route.view + workspaceVersion}>
         {route.view !== 'Overview' && <h2>{route.view}</h2>}
         {route.view === 'Online reviews' || route.view === 'Internal feedback'
           ? <Intake initialChannel={route.view === 'Online reviews' ? 'online' : route.channel || 'in_app'} />
           : route.view === 'Incidents' ? <Incidents focus={route.incident} /> : <View />}
       </section>
-      <footer className="app-footer"><span>TRUGVOX  /  Evidence before action.</span><span>{online ? 'Online workspace' : 'Private local workspace'}</span></footer>
+      <footer className="app-footer"><span>TRUGVOX · Saffron Retail Group</span><span>{online ? 'Online workspace' : 'Private local workspace'}</span></footer>
     </main>
     {evidence && <EvidenceDialog key={evidence} id={evidence} onClose={() => setEvidence(null)} />}
   </App.Provider>;
@@ -994,9 +994,12 @@ function Login({onUnlock, message}) {
   const [status, setStatus] = useState(message || '');
   const [busy, setBusy] = useState(false);
   return <main id="main" className="login-page">
-    <div className="page-heading"><div><small className="eyebrow">SAFFRON RETAIL GROUP · TRUGVOX VOICE OF STORE</small><h1>Every signal. Accountable action.</h1>
-      <p>Original evidence, accountable review and operational follow-up for Saffron Retail Group.</p></div></div>
-    <section id="login"><form onSubmit={async e => {
+    <section className="login-brand" aria-label="TRUGVOX Voice of Store">
+      <img src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154" />
+      <div><p className="brand-kicker">Saffron Retail Group</p><h1>Voice of Store</h1>
+        <p>Review feedback across four channels and track how teams respond.</p></div>
+    </section>
+    <section id="login"><h2>Unlock the dashboard</h2><LoginMode /><form onSubmit={async e => {
       e.preventDefault(); if (busy) return; setBusy(true);
       const input = e.currentTarget.elements.token; const token = input.value.trim(); input.value = '';
       try { await onUnlock(token); } catch (error) { setStatus(error.message); } finally { setBusy(false); }
@@ -1004,10 +1007,16 @@ function Login({onUnlock, message}) {
       <label>Local operator token<input name="token" type="password" autoComplete="off" placeholder="Read ~/.trugvox/operator.token" required /></label>
       <button className="primary" disabled={busy}>Unlock workspace</button>
     </form>
-      <p>The token stays in memory for this browser session. Your token determines your role, store/region scopes and HR permission.</p>
-      <LoginMode />
-      <p><a href="/departments">Open the Department Portal</a> · <a href="/feedback/online">Online review portal</a> · <a href="/feedback/in-app">In-app feedback portal</a></p>
-      <p role="status">{status}</p></section>
+      <p className="login-help">Use your assigned token to open the views your role can access.</p>
+      {status && <p className="login-status" role="status">{status}</p>}
+      <nav className="login-links" aria-label="Feedback and department portals">
+        <a href="/departments">Department Portal <span aria-hidden="true">↗</span></a>
+        <a href="/feedback/online">Online reviews <span aria-hidden="true">↗</span></a>
+        <a href="/feedback/in-app">In-app feedback <span aria-hidden="true">↗</span></a>
+        <a href="/feedback/staff">Staff Notes <span aria-hidden="true">↗</span></a>
+        <a href="/feedback/call-centre">Call Centre <span aria-hidden="true">↗</span></a>
+      </nav>
+    </section>
   </main>;
 }
 

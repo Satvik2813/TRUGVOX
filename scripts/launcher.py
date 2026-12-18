@@ -117,7 +117,7 @@ def readiness():
                    ('Romanized and native-script Indian languages', True),
                    ('English translation: ' + ('on' if translator else 'off (word map only)'), translator), ('No internet needed', True)],
         'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('AI analysis: NVIDIA Kimi first, then OpenRouter (free)', cloud_ready),
-                   ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets),
+                   ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets.keys()),
                    ('Google Drive and Sheets', 'GOOGLE_REFRESH_TOKEN' in secrets)],
     }
 
@@ -136,18 +136,19 @@ def page():
                 f'<button>{"Restart" if current == mode else "Open"} in {title}</button></form>')
 
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TRUGVOX · Choose mode</title><style>
-:root{{color-scheme:dark;--bg:#090d15;--panel:#111824;--line:#233044;--text:#e4ecf8;--muted:#92a1b9;--blue:#528eff}}
+<title>TRUGVOX · Choose mode</title><link rel="icon" href="/brand/icon.png"><style>
+:root{{color-scheme:light;--bg:#f6f1e8;--panel:#fffefa;--line:#e5ded3;--text:#081a36;--muted:#526179;--blue:#a44808}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px system-ui;min-height:100vh;display:grid;place-items:center;padding:24px 16px}}
-main{{max-width:860px;width:100%}}h1{{font-size:30px;margin:6px 0}}small{{color:var(--muted);letter-spacing:2px}}p{{color:var(--muted)}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;margin-top:22px}}
+main{{max-width:1000px;width:100%}}h1{{font-size:clamp(30px,6vw,48px);letter-spacing:-.045em;margin:6px 0}}p{{color:var(--muted)}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:18px;margin-top:22px}}
 .card{{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;display:flex;flex-direction:column}}
 .card h2{{margin:0 0 4px;font-size:20px}}ul{{list-style:none;padding:0;margin:12px 0 18px;flex:1}}li{{padding:4px 0;font-size:13px}}
-.ok{{color:#7ee2a8}}.no{{color:#f2bf70}}button{{font:inherit;border:0;border-radius:8px;padding:12px;background:#2868df;color:#fff;cursor:pointer}}
-.badge{{font-size:11px;background:#1f5132;color:#9ff0c0;border-radius:10px;padding:2px 8px;vertical-align:middle}}.badge.last{{background:#24324a;color:#a9c4f5}}
+.ok{{color:#17624c}}.no{{color:#93420e}}button{{font:inherit;border-radius:8px;padding:12px;cursor:pointer}}
+.badge{{font-size:11px;background:#dbf2e7;color:#14543a;border-radius:10px;padding:2px 8px;vertical-align:middle}}.badge.last{{background:#f7e8d8;color:#7c3710}}
 #status{{margin-top:18px;color:var(--muted)}}a{{color:var(--blue)}}
-</style></head><body><main><small>TRUGVOX · VOICE OF STORE</small><h1>Choose how to run TRUGVOX</h1>
-<p>All three do the same job and fill the same dashboard. Offline modes keep everything on this computer; Online uses your API keys and cloud services.</p>
+</style><link rel="stylesheet" href="/brand.css"></head><body class="trugvox-launcher"><main>
+<div class="launcher-masthead"><img class="launcher-brand" src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154">
+<h1>Choose an execution mode</h1><p>Offline modes keep processing on this computer. Online uses your configured cloud services.</p></div>
 <div class="grid">
 {card('model1', MODES['model1'], 'The hackathon engine: follows the RT-05 rules and its four language varieties. Use for the official ZENITH evaluation.', ready['model1'])}
 {card('model2', MODES['model2'], 'Our broader engine: reads romanized and native-script Indian languages, including South Indian ones. No competition rules.', ready['model2'])}
@@ -157,9 +158,10 @@ main{{max-width:860px;width:100%}}h1{{font-size:30px;margin:6px 0}}small{{color:
 
 
 def starting(mode):
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>TRUGVOX · Starting</title>
-<style>body{{margin:0;background:#090d15;color:#e4ecf8;font:16px system-ui;display:grid;place-items:center;min-height:100vh}}p{{color:#92a1b9}}</style></head>
-<body><main><h1>Starting {html.escape(MODES.get(mode, mode))}…</h1><p id="s">Preparing the workspace. Model 1 and Model 2 train on the labelled data first (under a minute).</p></main><script>
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TRUGVOX · Starting</title>
+<link rel="icon" href="/brand/icon.png"><style>body{{margin:0;display:grid;place-items:center;min-height:100vh;padding:16px;box-sizing:border-box}}</style><link rel="stylesheet" href="/brand.css"></head>
+<body class="trugvox-launcher"><main class="launcher-masthead"><img class="launcher-brand" src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154">
+<h1>Starting {html.escape(MODES.get(mode, mode))}…</h1><p id="s" role="status">Preparing the workspace.</p></main><script>
 const want={json.dumps('online' if mode == 'online' else 'offline')};
 async function poll(){{try{{const r=await fetch('/status');const s=await r.json();
 if(s.health&&s.health.mode===want){{location.href={json.dumps(APP_URL + '/')};return}}
@@ -169,7 +171,7 @@ setTimeout(poll,800)}}poll();</script></body></html>'''
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, body, status=200, kind='text/html; charset=utf-8'):
-        data = body.encode('utf-8')
+        data = body.encode('utf-8') if isinstance(body, str) else body
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Cache-Control', 'no-store')
@@ -178,6 +180,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        assets = {
+            '/brand.css': ('brand.css', 'text/css; charset=utf-8'),
+            '/brand/icon.png': ('brand/icon.png', 'image/png'),
+            '/brand/wordmark.png': ('brand/wordmark.png', 'image/png'),
+        }
+        if self.path in assets:
+            path, kind = assets[self.path]
+            return self.send((ROOT / 'web' / path).read_bytes(), kind=kind)
         if self.path == '/status':
             running = backend.process is not None and backend.process.poll() is None
             return self.send(json.dumps({'mode': backend.mode, 'running': running, 'health': backend.health()}), kind='application/json')
