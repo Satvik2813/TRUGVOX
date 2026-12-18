@@ -702,8 +702,9 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     from backend.inference_worker import InferenceWorker, register_inference
     local_checkpoint_failed = False
     online_analysis_failed = False
-    if intelligence_engine is None and mode == 'online' and os.environ.get('TRUGVOX_ONLINE_ANALYSIS') in ('nvidia', 'openrouter'):
-        # Online mode analyzes with NVIDIA Kimi when explicitly enabled; offline never reaches this branch.
+    cloud_selection = os.environ.get('TRUGVOX_ONLINE_ANALYSIS') if mode == 'online' else None
+    if intelligence_engine is None and cloud_selection:
+        # Only the explicitly selected cloud provider may run, and only in online mode.
         from backend.nvidia_analysis import configured_online_engine
         from backend.taxonomy import read_taxonomy
         try:
@@ -715,7 +716,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
                 online_analysis_failed = True
         except (OSError, ValueError):
             online_analysis_failed = True
-    if intelligence_engine is None and os.environ.get('TRUGVOX_LOCAL_CHECKPOINT'):
+    if intelligence_engine is None and not cloud_selection and os.environ.get('TRUGVOX_LOCAL_CHECKPOINT'):
         from backend.local_model import load_local_engine
         from backend.taxonomy import read_taxonomy
 
@@ -729,7 +730,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     if local_checkpoint_failed:
         inference.gate = 'Local checkpoint or organizer taxonomy failed verification'
     elif online_analysis_failed and not inference.enabled:
-        inference.gate = 'Online analysis needs an NVIDIA key or an OpenRouter key (free models only) and the organizer taxonomy'
+        inference.gate = 'Check the selected online provider, its free model and key, and the organizer taxonomy'
     register_inference(app, db, auth, inference)
     from backend.departments import register_departments
     register_departments(app, db, auth, event, data)
@@ -783,7 +784,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @app.get('/api/v1/system/integrations', dependencies=[Depends(auth)])
     def integrations():
         return {
-            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', '')}.get(inference.provider, 'Local checkpoint'),
+            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', ''), 'hybrid': 'Local model first, free cloud model for uncertain or serious cases'}.get(inference.provider, 'Local checkpoint'),
             'analysis_configured':inference.enabled, 'analysis_reason':inference.gate if not inference.enabled else None,
             'groq_configured':transcription.enabled, 'supabase_delivery_configured':cloud is not None,
             'google_delivery_configured':bool(worker.enabled and getattr(handler,'google',None)),

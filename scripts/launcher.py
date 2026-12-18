@@ -24,7 +24,7 @@ APP_PORT = int(os.environ.get('TRUGVOX_PORT', '8000'))
 LAUNCHER_URL = f'http://127.0.0.1:{LAUNCHER_PORT}'
 APP_URL = f'http://127.0.0.1:{APP_PORT}'
 # Variables that must never leak into an offline backend.
-ONLINE_ONLY = ('GROQ_', 'NVIDIA_', 'SUPABASE_', 'GOOGLE_', 'TRUGVOX_ONLINE', 'TRUGVOX_SYNC', 'TRUGVOX_TRANSCRIPTION',
+ONLINE_ONLY = ('GROQ_', 'NVIDIA_', 'OPENROUTER_', 'SUPABASE_', 'GOOGLE_', 'TRUGVOX_ONLINE', 'TRUGVOX_SYNC', 'TRUGVOX_TRANSCRIPTION',
                'TRUGVOX_GOOGLE', 'TRUGVOX_SUPABASE', 'TRUGVOX_REALTIME', 'TRUGVOX_ORGANIZATION', 'TRUGVOX_MODE')
 
 
@@ -67,12 +67,23 @@ def readiness():
     secrets = {}
     online_env = DATA / 'online.env'
     if online_env.exists():
-        secrets = {line.split('=', 1)[0] for line in online_env.read_text(encoding='utf-8').splitlines() if '=' in line and not line.startswith('#')}
+        for line in online_env.read_text(encoding='utf-8-sig').splitlines():
+            key, delimiter, value = line.partition('=')
+            if delimiter and key.strip().isidentifier() and value.strip():
+                secrets[key.strip()] = value.strip()
+    secrets.update({key: value for key, value in os.environ.items() if value and key.startswith(ONLINE_ONLY)})
+    choice = secrets.get('TRUGVOX_ONLINE_ANALYSIS')
+    if choice == 'nvidia':
+        cloud_ready = (bool(secrets.get('NVIDIA_API_KEY')) and secrets.get('NVIDIA_FREE_QUOTA_CONFIRMED') == '1'
+                       and secrets.get('NVIDIA_MODEL', 'moonshotai/kimi-k3.1-pro') == 'moonshotai/kimi-k3.1-pro')
+    else:
+        cloud_ready = (choice == 'openrouter' and bool(secrets.get('OPENROUTER_API_KEY'))
+                       and secrets.get('OPENROUTER_MODEL', 'z-ai/glm-5.3:free').endswith(':free'))
     pack = (DATA / 'organizer' / 'rt05-39bdaa32c5b3' / 'R5_Voice_of_Store_Engine.zip').exists()
     model = (DATA / 'competition' / 'public-baseline' / 'rt05-local-model.json').exists()
     return {
         'offline': [('Official store list and taxonomy', pack), ('Verified local model', model), ('No internet needed', True)],
-        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('AI analysis key (OpenRouter free models or NVIDIA Kimi)', bool({'OPENROUTER_API_KEY', 'NVIDIA_API_KEY'} & secrets)),
+        'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('Cloud analysis explicitly enabled', cloud_ready),
                    ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets),
                    ('Google Drive and Sheets', 'GOOGLE_REFRESH_TOKEN' in secrets)],
     }

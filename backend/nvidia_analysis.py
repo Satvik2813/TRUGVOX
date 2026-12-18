@@ -14,13 +14,11 @@ from backend.taxonomy import SEVERITIES
 from backend.transports import OfflineError, OnlineAdapter, ProviderError
 
 ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions'
-# The Build page lists the vendor identifier `kimi-k3.1-pro` but publishes no API `model` value.
-# Confirm with the live key; override with NVIDIA_MODEL if the endpoint reports a different ID.
 DEFAULT_MODEL = 'moonshotai/kimi-k3.1-pro'
 MAX_TEXT = 20000
 
 OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
-OPENROUTER_DEFAULT_MODEL = 'z-ai/glm-5.3:free'
+OPENROUTER_DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free'
 # RT-05 annotation guideline, quoted to the model so its impact judgement follows the official labels.
 SEVERITY_GUIDE = (
     'Impact is judged from the text. critical = actual harm or imminent danger: injury, illness or hospital visit, '
@@ -41,13 +39,17 @@ class KimiAdapter(OnlineAdapter):
     provider, endpoint = 'nvidia', ENDPOINT
 
     def __init__(self, client, key, model=DEFAULT_MODEL, *, enabled=False):
+        if self.provider == 'nvidia' and model != DEFAULT_MODEL:
+            raise ValueError('Only NVIDIA Kimi K3.1 Pro is allowed')
         super().__init__(client, enabled=enabled)
         self.headers = {'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
         self.model = model
 
+    def request_body(self, messages):
+        return {'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 2000, 'stream': False}
+
     def complete(self, messages):
-        r = self.request('POST', self.endpoint, headers=self.headers, json={
-            'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 2000, 'stream': False})
+        r = self.request('POST', self.endpoint, headers=self.headers, json=self.request_body(messages))
         try:
             content = r.json()['choices'][0]['message']['content']
         except (ValueError, KeyError, IndexError, TypeError):
@@ -62,10 +64,14 @@ class OpenRouterAdapter(KimiAdapter):
     provider, endpoint = 'openrouter', OPENROUTER_ENDPOINT
 
     def __init__(self, client, key, model=OPENROUTER_DEFAULT_MODEL, *, enabled=False):
-        if not model.endswith(':free'):
+        if not re.fullmatch(r'[a-z0-9_.-]+/[a-z0-9_.-]+:free', model):
             raise ValueError('Only free OpenRouter models (ending in :free) are allowed')
         super().__init__(client, key, model, enabled=enabled)
         self.headers.update({'HTTP-Referer': 'http://127.0.0.1:8000', 'X-Title': 'TRUGVOX'})
+
+    def request_body(self, messages):
+        return {**super().request_body(messages),
+                'provider': {'max_price': {'prompt': 0, 'completion': 0, 'request': 0}}}
 
 
 def _parse(content):
@@ -145,19 +151,49 @@ class KimiEngine:
 def configured_online_engine(mode, taxonomy):
     """Return an online engine only when every explicit online opt-in is present; otherwise None."""
     choice = os.environ.get('TRUGVOX_ONLINE_ANALYSIS')
-    if mode != 'online' or choice not in ('nvidia', 'openrouter') or not taxonomy:
+    if mode != 'online' or choice not in ('nvidia', 'openrouter', 'hybrid') or not taxonomy:
         return None
+    if choice == 'hybrid':
+        return configured_hybrid_engine(taxonomy)
     if choice == 'openrouter':
         if not os.environ.get('OPENROUTER_API_KEY'):
             return None
         import httpx
         client = httpx.Client(timeout=120, follow_redirects=False)
-        adapter = OpenRouterAdapter(client, os.environ['OPENROUTER_API_KEY'],
-                                    os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True)
+        try:
+            adapter = OpenRouterAdapter(client, os.environ['OPENROUTER_API_KEY'],
+                                        os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True)
+        except ValueError:
+            client.close()
+            raise
         return KimiEngine(adapter, taxonomy)
-    if os.environ.get('NVIDIA_FREE_QUOTA_CONFIRMED') != '1' or not os.environ.get('NVIDIA_API_KEY') or not taxonomy:
+    if os.environ.get('NVIDIA_FREE_QUOTA_CONFIRMED') != '1' or not os.environ.get('NVIDIA_API_KEY'):
         return None
+    model = os.environ.get('NVIDIA_MODEL') or DEFAULT_MODEL
+    if model != DEFAULT_MODEL:
+        raise ValueError('Only NVIDIA Kimi K3.1 Pro is allowed')
     import httpx
     client = httpx.Client(timeout=90, follow_redirects=False)
-    adapter = KimiAdapter(client, os.environ['NVIDIA_API_KEY'], os.environ.get('NVIDIA_MODEL') or DEFAULT_MODEL, enabled=True)
+    adapter = KimiAdapter(client, os.environ['NVIDIA_API_KEY'], model, enabled=True)
     return KimiEngine(adapter, taxonomy)
+
+
+def configured_hybrid_engine(taxonomy):
+    """Local model first; free OpenRouter model, then NVIDIA Kimi, only for uncertain or serious cases."""
+    from backend.hybrid_analysis import HybridEngine
+    from backend.local_model import load_local_engine
+    import httpx
+    try:
+        local = load_local_engine(taxonomy)
+    except (OSError, ValueError, KeyError):
+        local = None
+    clouds = []
+    if os.environ.get('OPENROUTER_API_KEY'):
+        clouds.append(KimiEngine(OpenRouterAdapter(httpx.Client(timeout=120, follow_redirects=False), os.environ['OPENROUTER_API_KEY'],
+                                                   os.environ.get('OPENROUTER_MODEL') or OPENROUTER_DEFAULT_MODEL, enabled=True), taxonomy))
+    if os.environ.get('NVIDIA_API_KEY') and os.environ.get('NVIDIA_FREE_QUOTA_CONFIRMED') == '1':
+        clouds.append(KimiEngine(KimiAdapter(httpx.Client(timeout=120, follow_redirects=False), os.environ['NVIDIA_API_KEY'],
+                                             os.environ.get('NVIDIA_MODEL') or DEFAULT_MODEL, enabled=True), taxonomy))
+    if local is None and not clouds:
+        return None
+    return HybridEngine(local, clouds, taxonomy, float(os.environ.get('TRUGVOX_CLOUD_CONFIDENCE') or 0.7))

@@ -5,7 +5,7 @@ import pytest
 
 from backend.inference_worker import InferenceWorker
 from backend.intelligence import ModelUnavailable, Prediction
-from backend.nvidia_analysis import ENDPOINT, KimiAdapter, KimiEngine, configured_online_engine
+from backend.nvidia_analysis import DEFAULT_MODEL, ENDPOINT, KimiAdapter, KimiEngine, configured_online_engine
 
 TAXONOMY = {
     'IT01': {'name': 'Checkout queues', 'policy_floor': 'low', 'department': 'Store Ops', 'description': 'Long queues'},
@@ -21,7 +21,7 @@ def engine(reply, status=200, seen=None):
         assert str(request.url) == ENDPOINT and request.headers['Authorization'] == 'Bearer fixture-key'
         return httpx.Response(status, json={'choices': [{'message': {'content': reply}}]})
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return KimiEngine(KimiAdapter(client, 'fixture-key', 'fixture-model', enabled=True), TAXONOMY)
+    return KimiEngine(KimiAdapter(client, 'fixture-key', enabled=True), TAXONOMY)
 
 
 def test_kimi_output_is_bound_to_official_rules_and_verbatim_evidence():
@@ -32,10 +32,10 @@ def test_kimi_output_is_bound_to_official_rules_and_verbatim_evidence():
     result = engine(reply, seen=seen).analyze_feedback(text, {'channel': 'in_app', 'store_id': 'ST-1'})
     assert result['severity'] == 'medium'  # max(policy floor, impact)
     assert result['owner_department'] == 'Digital' and result['actionable'] is True
-    assert result['model_version'] == 'nvidia:fixture-model'
+    assert result['model_version'] == 'nvidia:' + DEFAULT_MODEL
     Prediction.model_validate({**result, 'provider': 'nvidia', 'execution_mode': 'online'}).validate_against(text, set(TAXONOMY))
     sent = json.dumps(seen[0])
-    assert 'ST-1' not in sent and seen[0]['model'] == 'fixture-model' and seen[0]['temperature'] == 0
+    assert 'ST-1' not in sent and seen[0]['model'] == DEFAULT_MODEL and seen[0]['temperature'] == 0
 
 
 def test_invented_category_paraphrased_quote_and_non_actionable_category():
@@ -110,7 +110,9 @@ def test_openrouter_accepts_only_free_models(monkeypatch):
             '{"issue_type_id":"IT01","impact_severity":"low","actionable":1,"evidence_quote":"queue"}'}}]})
     adapter = OpenRouterAdapter(httpx.Client(transport=httpx.MockTransport(handler)), 'k', 'z-ai/glm-5.3:free', enabled=True)
     result = KimiEngine(adapter, TAXONOMY).analyze('long queue today')
-    assert str(seen[0].url) == OPENROUTER_ENDPOINT and json.loads(seen[0].content)['model'] == 'z-ai/glm-5.3:free'
+    request = json.loads(seen[0].content)
+    assert str(seen[0].url) == OPENROUTER_ENDPOINT and request['model'] == 'z-ai/glm-5.3:free'
+    assert request['provider']['max_price'] == {'prompt': 0, 'completion': 0, 'request': 0}
     assert result['model_version'] == 'openrouter:z-ai/glm-5.3:free'
     monkeypatch.setenv('TRUGVOX_ONLINE_ANALYSIS', 'openrouter')
     monkeypatch.setenv('OPENROUTER_API_KEY', 'k')
@@ -118,3 +120,15 @@ def test_openrouter_accepts_only_free_models(monkeypatch):
     with pytest.raises(ValueError):
         configured_online_engine('online', TAXONOMY)
     assert configured_online_engine('offline', TAXONOMY) is None
+
+
+def test_cloud_keys_alone_do_not_enable_analysis_and_nvidia_model_is_pinned(monkeypatch):
+    monkeypatch.delenv('TRUGVOX_ONLINE_ANALYSIS', raising=False)
+    monkeypatch.setenv('NVIDIA_API_KEY', 'fixture-key')
+    monkeypatch.setenv('NVIDIA_FREE_QUOTA_CONFIRMED', '1')
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'fixture-key')
+    assert configured_online_engine('online', TAXONOMY) is None
+    monkeypatch.setenv('TRUGVOX_ONLINE_ANALYSIS', 'nvidia')
+    monkeypatch.setenv('NVIDIA_MODEL', 'unsupported-model')
+    with pytest.raises(ValueError, match='Only NVIDIA Kimi'):
+        configured_online_engine('online', TAXONOMY)

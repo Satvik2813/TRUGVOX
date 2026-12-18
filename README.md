@@ -18,7 +18,7 @@ Implemented: text capture, SQLite transactions, durable pending outbox, idempote
 
 The Data import panel supports the official RT-05 feedback CSV in offline mode. Configure the official store master before using that importer. Organizer evidence stays local across mode changes. The Duplicate reports view supports audited review of exact cross-channel matches.
 
-Offline inference uses an opt-in, checksum-pinned local checkpoint and the official taxonomy. Online mode can analyze with NVIDIA Kimi K3.1 Pro (`TRUGVOX_ONLINE_ANALYSIS=nvidia`) against the same taxonomy, and can use Groq for transcription and Supabase and Google for delivery through server-side configuration. See [competition and checkpoint setup](competition/README.md) and [runtime settings](docs/GOOGLE_AND_TRANSCRIPTION.md).
+Offline inference uses an opt-in, checksum-pinned local checkpoint and the official taxonomy. Online mode can use NVIDIA Kimi K3.1 Pro or a free OpenRouter model against the same taxonomy. Cloud analysis requires an explicit provider selection. Groq handles online transcription only. See [competition and checkpoint setup](competition/README.md) and [runtime settings](docs/GOOGLE_AND_TRANSCRIPTION.md).
 
 ```powershell
 .\.venv\Scripts\python -m pytest -q --basetemp=.test-tmp
@@ -39,7 +39,7 @@ The intake portals, Department Portal and admin dashboard are React. Build them 
 
 ## Online mode
 
-Put runtime secrets in `~/.trugvox/online.env` (KEY=VALUE, never in Git): `GROQ_API_KEY`, `NVIDIA_API_KEY`, and optionally `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TRUGVOX_ORGANIZATION_ID`, `TRUGVOX_SUPABASE_PORTAL_AUTH=1`. Then run `scripts/start-online.ps1`. `scripts/start.ps1` stays fully offline.
+Use the private `~/.trugvox/online.env` file for runtime settings. Choose `TRUGVOX_ONLINE_ANALYSIS=nvidia` with `NVIDIA_API_KEY` and `NVIDIA_FREE_QUOTA_CONFIRMED=1`, or choose `TRUGVOX_ONLINE_ANALYSIS=openrouter` with `OPENROUTER_API_KEY` and an `OPENROUTER_MODEL` ID ending in `:free`. Keep all runtime keys outside Git. Run `scripts/start-online.ps1` for online mode. See [NVIDIA model endpoint](https://build.nvidia.com/moonshotai/kimi-k3_1-pro) and [OpenRouter free models](https://openrouter.ai/collections/free-models/).
 
 ## Desktop launcher
 

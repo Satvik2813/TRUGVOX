@@ -81,7 +81,8 @@ class InferenceWorker:
         else:
             try:
                 data = output.model_dump() if isinstance(output, Prediction) else output
-                prediction = Prediction.model_validate({**data, "provider": self.provider, "execution_mode": self.mode})
+                provider = data.get("provider") if self.provider == "hybrid" else self.provider
+                prediction = Prediction.model_validate({**data, "provider": provider, "execution_mode": self.mode})
                 prediction.validate_against(original, self.taxonomy)
             except ValueError:
                 status, error = 'REVIEW_REQUIRED', 'Prediction failed taxonomy or evidence validation'

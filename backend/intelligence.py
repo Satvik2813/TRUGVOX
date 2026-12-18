@@ -21,6 +21,7 @@ class Prediction(BaseModel):
     issue_name: str | None = None
     policy_floor: Literal['low', 'medium', 'high', 'critical'] | None = None
     owner_department: str | None = None
+    routing: str | None = Field(default=None, max_length=40)
     recommended_action: str | None = Field(default=None, max_length=1000)
 
     def validate_against(self, original: str, taxonomy: set[str]):

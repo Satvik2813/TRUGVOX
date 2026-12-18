@@ -53,13 +53,12 @@
 - Lists now show Human reviewed / Analyzed / intake state instead of the raw intake status.
 - Remaining (owner inputs): Groq and NVIDIA runtime keys, Google runtime OAuth for the app, and Supabase sign-in users (emails, roles, scopes) for live online acceptance. Hidden-split scoring is done by the organizers.
 
-## Online analysis with NVIDIA Kimi K3.1 Pro (owner-approved 2026-12-18)
+## Cloud analysis policy
 
-- AGENTS.md now permits Kimi analysis in online mode only. Offline mode cannot build or run it (the worker refuses a cloud engine outside online mode).
-- Enable with `TRUGVOX_MODE=online`, `TRUGVOX_ONLINE_ANALYSIS=nvidia`, `NVIDIA_API_KEY`, `NVIDIA_FREE_QUOTA_CONFIRMED=1` and the organizer taxonomy. Optional `NVIDIA_MODEL` overrides the default `moonshotai/kimi-k3.1-pro`. The Build page publishes no API model string, so confirm it with the first live call.
-- Kimi receives only the original feedback text and channel, not store IDs or metadata. It proposes issue ID, impact, a verbatim quote, language, an English normalization and a recommended action. The app enforces the official taxonomy, severity = max(policy floor, impact), the taxonomy owner and actionability, and exact quote offsets. A paraphrased quote or invented category goes to human review. HTTP 401/403/404/429/503 blocks and retries instead of guessing.
-- Predictions record `provider: nvidia` and `model_version: nvidia:<model>`. Before Supabase can accept them, the hosted `model_versions` directory needs a row for that ID.
-- Verified only with mocked HTTP (5 tests, including an online end-to-end run). No live NVIDIA request has been made yet.
+- Offline mode uses the verified local checkpoint and makes no cloud requests. Online cloud analysis requires an explicit `TRUGVOX_ONLINE_ANALYSIS` selection. The presence of API keys alone does not enable it.
+- NVIDIA uses only the published `moonshotai/kimi-k3.1-pro` trial endpoint with explicit free-quota confirmation. OpenRouter accepts concrete `:free` model IDs and requests zero maximum prompt, completion and per-request prices. A selected provider with missing or invalid configuration leaves the analysis worker unavailable. See [NVIDIA Kimi](https://build.nvidia.com/moonshotai/kimi-k3_1-pro) and [OpenRouter price filtering](https://openrouter.ai/docs/guides/routing/provider-selection#max-price).
+- Model responses are checked against the organizer taxonomy, severity policy floors and exact source-text evidence offsets before publication. Provider provenance remains on saved predictions. Earlier live tests used NVIDIA Kimi and Groq with synthetic inputs. This configuration pass verified the new guards with mock traffic. It made no live inference requests. The private runtime file currently has no explicit cloud-analysis selection.
+- Verified 107 Python tests, all three React bundles, the six local page routes and offline health with the local checkpoint ready. Rebuilt the submission ZIP without changing predictions or flags. Running the extracted detector for the July 13 week reproduced all three flags in 14.44 seconds.
 
 ## Offline imports, duplicate review and model configuration
 
