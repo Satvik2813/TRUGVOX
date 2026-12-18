@@ -59,3 +59,40 @@ def test_offline_adapter_routes_medium_order_and_payment_issues():
     assert base._result('UPI failed', row('IT27', 'medium'), 0.9, routable=False)['actionable'] is True
     assert base._result('late', row('IT23', 'low'), 0.9, routable=False)['actionable'] is False  # minor: model decides
     assert base._result('queue', row('IT01', 'medium'), 0.9, routable=False)['actionable'] is False  # no store known
+
+
+def test_offline_clauses_add_other_departments_with_verbatim_evidence():
+    from backend.external_models import _Base
+    taxonomy = {'IT15': {'name': 'Produce', 'policy_floor': 'low', 'department': 'Supply Chain'},
+                'IT11': {'name': 'Equipment', 'policy_floor': 'low', 'department': 'Store Ops'},
+                'NI02': {'name': 'Comment', 'policy_floor': 'low', 'department': None}}
+
+    class Fake(_Base):
+        version = 'fake'
+
+        def _classify(self, text, payload):
+            issue = 'IT11' if 'AC' in text and 'potatoes' not in text else 'IT15' if 'potatoes' in text else 'NI02'
+            return {'issue_type_id': issue, 'severity': 'low', 'actionable': 1}, 0.9, None, True
+
+    text = 'potatoes were rotten, the AC is broken, nice music though'
+    result = Fake(taxonomy).analyze_feedback(text, {'store_id': 'S1'})
+    assert result['issue_type_id'] == 'IT15'
+    [extra] = result['additional_issues']
+    assert extra['issue_type_id'] == 'IT11' and extra['owner_department'] == 'Store Ops'
+    assert text[extra['evidence']['start']:extra['evidence']['end']] == extra['evidence']['quote'] == 'the AC is broken'
+
+
+def test_offline_clause_routed_when_the_whole_complaint_is_specific():
+    from backend.external_models import _Base
+    taxonomy = {'IT15': {'name': 'Produce', 'policy_floor': 'low', 'department': 'Supply Chain'},
+                'IT11': {'name': 'Equipment', 'policy_floor': 'low', 'department': 'Store Ops'}}
+
+    class Fake(_Base):
+        version = 'fake'
+
+        def _classify(self, text, payload):  # the clause alone is judged not specific (actionable 0)
+            whole = ',' in text
+            return {'issue_type_id': 'IT11' if text.startswith('AC') else 'IT15', 'severity': 'low', 'actionable': int(whole)}, 0.9, None, True
+
+    result = Fake(taxonomy).analyze_feedback('POTATOES KULLIPOINAI, AC WORK CHESTHALE', {'store_id': 'S1'})
+    assert [(e['issue_type_id'], e['actionable']) for e in result['additional_issues']] == [('IT11', True)]

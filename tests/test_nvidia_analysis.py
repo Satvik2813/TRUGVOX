@@ -159,3 +159,27 @@ def test_model_is_told_whether_the_store_is_known_without_the_store_id():
     known, unknown = seen[0]['messages'][1]['content'], seen[1]['messages'][1]['content']
     assert 'Store: known\n' in known and 'ST-BLYKN' not in json.dumps(seen[0])
     assert 'Store: not given\n' in unknown
+
+
+def test_other_problems_in_the_same_feedback_become_verified_additional_issues():
+    taxonomy = {**TAXONOMY,
+                'IT11': {'name': 'Equipment breakdown', 'policy_floor': 'low', 'department': 'Store Ops', 'description': 'AC'},
+                'IT15': {'name': 'Poor fresh produce', 'policy_floor': 'low', 'department': 'Supply Chain', 'description': 'Rotten'},
+                'IT03': {'name': 'Unhelpful staff', 'policy_floor': 'low', 'department': 'HR', 'description': 'Rude'}}
+    text = 'POTATOES KULLIPOINAI, AC WORK CHESTHALE, SECURITY RASH GAH UNNADU'
+    reply = json.dumps({'issue_type_id': 'IT15', 'impact_severity': 'medium', 'actionable': 1, 'confidence': 0.8,
+                        'evidence_quote': 'POTATOES KULLIPOINAI', 'detected_language': 'Telugu', 'normalized_english': 'x',
+                        'recommended_action': 'x', 'additional_issues': [
+                            {'issue_type_id': 'IT11', 'impact_severity': 'medium', 'evidence_quote': 'AC WORK CHESTHALE'},
+                            {'issue_type_id': 'IT03', 'impact_severity': 'low', 'evidence_quote': 'SECURITY RASH GAH UNNADU'},
+                            {'issue_type_id': 'IT03', 'impact_severity': 'low', 'evidence_quote': 'the guard was rude'},  # paraphrase
+                            {'issue_type_id': 'IT99', 'impact_severity': 'low', 'evidence_quote': 'AC WORK'},  # invented
+                            {'issue_type_id': 'IT15', 'impact_severity': 'low', 'evidence_quote': 'POTATOES'}]})  # main issue again
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={'choices': [{'message': {'content': reply}}]})))
+    result = KimiEngine(KimiAdapter(client, 'k', enabled=True), taxonomy).analyze_feedback(text, {'channel': 'online', 'store_id': 'S1'})
+    extras = result['additional_issues']
+    assert [(e['issue_type_id'], e['owner_department'], e['severity'], e['actionable']) for e in extras] == [
+        ('IT11', 'Store Ops', 'medium', True), ('IT03', 'HR', 'low', True)]
+    Prediction.model_validate({**result, 'provider': 'nvidia', 'execution_mode': 'online'}).validate_against(text, set(taxonomy))
+    unknown_store = KimiEngine(KimiAdapter(client, 'k', enabled=True), taxonomy).analyze_feedback(text, {'channel': 'online'})
+    assert 'additional_issues' not in unknown_store  # nothing can be routed without a store

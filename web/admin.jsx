@@ -165,6 +165,9 @@ function EvidenceDialog({id, onClose}) {
       <ul>{prediction.evidence.map((s, i) => <li key={i}>{s.quote}</li>)}</ul>
       {prediction.normalized_english && <p><small>English: </small>{prediction.normalized_english}</p>}
       {prediction.recommended_action && <p><small>Recommended action: </small>{prediction.recommended_action}</p>}
+      {prediction.additional_issues?.length > 0 && <><h4>Other problems in this feedback</h4>
+        <Table headers={['Issue', 'Severity', 'Department', 'Routed', 'Evidence']} rows={prediction.additional_issues.map(e =>
+          [[e.issue_type_id, e.issue_name].filter(Boolean).join(' '), e.severity, e.owner_department || '-', e.actionable ? 'Yes' : 'No', e.evidence.quote])} /></>}
     </section>}
     <div className="tools">
       <Act onClick={async () => setPrivacy(await (await api('complaints/' + id + '/privacy')).json())}>Preview PII redaction</Act>

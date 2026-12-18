@@ -7,6 +7,15 @@ class Evidence(BaseModel):
     end: int = Field(gt=0)
     quote: str
 
+class AdditionalIssue(BaseModel):
+    """Another distinct problem in the same feedback, routed to its own department queue."""
+    issue_type_id: str
+    issue_name: str | None = None
+    severity: Literal['low', 'medium', 'high', 'critical']
+    owner_department: str | None = None
+    actionable: bool
+    evidence: Evidence
+
 class Prediction(BaseModel):
     issue_type_id: str
     severity: Literal['low', 'medium', 'high', 'critical']
@@ -23,11 +32,15 @@ class Prediction(BaseModel):
     owner_department: str | None = None
     routing: str | None = Field(default=None, max_length=40)
     recommended_action: str | None = Field(default=None, max_length=1000)
+    additional_issues: list[AdditionalIssue] | None = Field(default=None, max_length=5)
 
     def validate_against(self, original: str, taxonomy: set[str]):
         if self.issue_type_id not in taxonomy:
             raise ValueError('Issue ID absent from official taxonomy')
-        for span in self.evidence:
+        for extra in self.additional_issues or ():
+            if extra.issue_type_id not in taxonomy:
+                raise ValueError('Additional issue ID absent from official taxonomy')
+        for span in [*self.evidence, *(extra.evidence for extra in self.additional_issues or ())]:
             if span.end <= span.start or span.end > len(original) or original[span.start:span.end] != span.quote:
                 raise ValueError('Evidence must exactly match original text offsets')
         return self

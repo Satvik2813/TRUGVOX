@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from backend.language import estimate
+from backend.multi_issue import clauses, keep_extras
 from backend.portals import CHANNELS
 
 ONLINE_ISSUES = frozenset(f'IT{number}' for number in range(23, 30))
@@ -83,6 +84,25 @@ class _Base:
     def analyze(self, text):
         return self.analyze_feedback(text, {})
 
+    def analyze_feedback(self, text, payload):
+        # The whole text gives the main (official) prediction; each clause is classified by the same model to find
+        # other distinct problems, which are routed to their own departments with the clause as verbatim evidence.
+        result = self._result(text, *self._classify(text, payload))
+        spans = clauses(text)
+        if len(spans) >= 2:
+            candidates = []
+            for start, end in spans:
+                part = self._result(text[start:end], *self._classify(text[start:end], payload))
+                # A short clause is rarely "specific" on its own; when the whole complaint is specific and routable,
+                # its other operational problems are routed too (as in online mode).
+                part['actionable'] = part['actionable'] or bool(result['actionable'] and part['owner_department'])
+                candidates.append({key: part[key] for key in ('issue_type_id', 'issue_name', 'severity', 'owner_department', 'actionable')}
+                                  | {'evidence': {'start': start, 'end': end, 'quote': text[start:end]}})
+            extras = keep_extras(result['issue_type_id'], candidates)
+            if extras:
+                result['additional_issues'] = extras
+        return result
+
 
 class Model1Engine(_Base):
     """ZENITH v2 engine: TF-IDF char/word n-grams + linear models, trained at load time on the public labels."""
@@ -101,14 +121,14 @@ class Model1Engine(_Base):
         self.clf = self.lib.R5Classifier(data['taxonomy']).fit(labelled, routable)
         self.version = 'model1-zenith-v2-' + digest[:12]
 
-    def analyze_feedback(self, text, payload):
+    def _classify(self, text, payload):
         df = self._frame(text, payload)
         routable = self.lib.resolve_store(df, self.stores).notna().to_numpy()
         row = self.clf.predict(df, routable).iloc[0]
         scores = self.clf.m_type.decision_function(self.clf.feat.transform(self.lib.model_text(df)))[0]
         top = sorted(scores, reverse=True)
         confidence = 1 / (1 + math.exp(-2 * (top[0] - top[1]))) if len(top) > 1 else 1.0
-        return self._result(text, row, confidence, routable=bool(routable[0]))
+        return row, confidence, None, bool(routable[0])
 
 
 class Model2Engine(_Base):
@@ -130,7 +150,7 @@ class Model2Engine(_Base):
         self.model = self.predict_mod.load(weights)
         self.version = 'model2-indic-' + digest[:12]
 
-    def analyze_feedback(self, text, payload):
+    def _classify(self, text, payload):
         frame = self._frame(text, payload)
         out = self.predict_mod.predict_df(self.model, frame)
         row = out.iloc[0]
@@ -141,7 +161,7 @@ class Model2Engine(_Base):
         extra = {'detected_language': language.title() if language else estimate(text)[0]}
         if english and english != text:
             extra['normalized_english'] = english[:20000]
-        return self._result(text, row, 0.9 if row.get('route') == 'core' else 0.6, extra, routable=routable)
+        return row, 0.9 if row.get('route') == 'core' else 0.6, extra, routable
 
 
 def configured_offline_engine(taxonomy):

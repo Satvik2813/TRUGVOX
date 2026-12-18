@@ -10,6 +10,7 @@ import os
 import re
 
 from backend.intelligence import ModelUnavailable
+from backend.multi_issue import keep_extras
 from backend.taxonomy import SEVERITIES
 from backend.transports import OfflineError, OnlineAdapter, ProviderError
 
@@ -47,7 +48,7 @@ class KimiAdapter(OnlineAdapter):
         self.model = model
 
     def request_body(self, messages):
-        return {'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 2000, 'stream': False}
+        return {'model': self.model, 'messages': messages, 'temperature': 0, 'max_tokens': 8000, 'stream': False}
 
     def complete(self, messages):
         r = self.request('POST', self.endpoint, headers=self.headers, json=self.request_body(messages))
@@ -94,12 +95,16 @@ class KimiEngine:
         self.system = (
             'You classify retail customer and staff feedback for Saffron Retail Group. '
             'Use ONLY these official issue types (ID | name | policy floor | owner | description):\n'
-            + catalogue + '\n\nChoose the single best-matching category. Impact severity: ' + SEVERITY_GUIDE +
+            + catalogue + '\n\nChoose the single best-matching category for the main problem. If the feedback also describes other distinct '
+            'problems (for example rotten produce, a broken AC and a rude guard in one message), list each of them in '
+            'additional_issues with its own category, impact and exact quote; otherwise give an empty list. Impact severity: ' + SEVERITY_GUIDE +
             '\n' + ACTIONABLE_GUIDE + ' '
             'Feedback may be in any Indian language or code-mixed; never translate the evidence quote. '
             'Reply with one JSON object only, no prose: {"issue_type_id": str, "impact_severity": "low|medium|high|critical", '
             '"actionable": 0 or 1, "confidence": 0..1, "evidence_quote": exact substring copied from the feedback, '
-            '"detected_language": str, "normalized_english": str, "recommended_action": str}'
+            '"detected_language": str, "normalized_english": str, "recommended_action": str, '
+            '"additional_issues": [{"issue_type_id": str, "impact_severity": "low|medium|high|critical", '
+            '"evidence_quote": exact substring copied from the feedback}]}'
         )
 
     @property
@@ -148,7 +153,9 @@ class KimiEngine:
             confidence = min(1.0, max(0.0, float(data.get('confidence', 0))))
         except (TypeError, ValueError):
             confidence = 0.0
+        extras = keep_extras(issue, self._additional(text, data.get('additional_issues'), bool(payload.get('store_id')), model_actionable))
         return {
+            **({'additional_issues': extras} if extras else {}),
             'issue_type_id': issue, 'issue_name': entry['name'], 'severity': severity, 'policy_floor': entry['policy_floor'],
             'actionable': actionable, 'owner_department': entry['department'], 'confidence': confidence,
             'model_version': self.model_version, 'evidence': evidence,
@@ -156,6 +163,27 @@ class KimiEngine:
             'normalized_english': (str(data['normalized_english'])[:MAX_TEXT] if data.get('normalized_english') else None),
             'recommended_action': (str(data['recommended_action'])[:1000] if data.get('recommended_action') else None),
         }
+
+    def _additional(self, text, items, routable, model_actionable):
+        """Other problems the model listed, kept only with an official category and a verbatim quote (never guessed)."""
+        found = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            issue = str(item.get('issue_type_id', '')).strip().upper()
+            quote = str(item.get('evidence_quote') or '').strip()
+            start = text.find(quote) if quote else -1
+            if issue not in self.taxonomy or start < 0:
+                continue
+            entry = self.taxonomy[issue]
+            impact = str(item.get('impact_severity', 'low')).lower()
+            severity = max(entry['policy_floor'], impact if impact in SEVERITIES else 'low', key=SEVERITIES.index)
+            actionable = bool(entry['department']) and (routable or issue in ONLINE_ISSUES) and (
+                model_actionable or severity in ('high', 'critical') or (issue in ONLINE_ISSUES and severity == 'medium'))
+            found.append({'issue_type_id': issue, 'issue_name': entry['name'], 'severity': severity,
+                          'owner_department': entry['department'], 'actionable': actionable,
+                          'evidence': {'start': start, 'end': start + len(quote), 'quote': quote}})
+        return found
 
 
 def configured_online_engine(mode, taxonomy):

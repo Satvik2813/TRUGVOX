@@ -117,3 +117,38 @@ def test_evaluation_artifacts_are_admin_only(tmp_path, monkeypatch):
     assert 'in-sample' in measured['split']
     assert client.get('/api/v1/evaluation/download/predictions', headers=auth('operator')).status_code == 200
     assert client.get('/api/v1/evaluation/download/zip', headers=auth('operator')).status_code == 404
+
+
+def test_one_complaint_with_several_problems_reaches_each_owner_department(tmp_path):
+    client = TestClient(create_app(tmp_path, 'operator'))
+    cid = complaint(client, 'Potatoes rotten, AC not working, security rude')
+    supply = auth(provision(tmp_path, 'supply', 'reviewer', ['West'], ['S1'], department='Supply Chain'))
+    ops = auth(provision(tmp_path, 'ops', 'reviewer', ['West'], ['S1'], department='Store Ops'))
+    hr = auth(provision(tmp_path, 'hr', 'reviewer', ['West'], hr=True, department='HR'))
+    extra = lambda issue, dept, severity, quote, start: {'issue_type_id': issue, 'owner_department': dept, 'severity': severity,
+        'actionable': True, 'evidence': {'start': start, 'end': start + len(quote), 'quote': quote}}
+    result = {'issue_type_id': 'IT15', 'actionable': True, 'owner_department': 'Supply Chain', 'severity': 'low',
+              'additional_issues': [extra('IT11', 'Store Ops', 'low', 'AC not working', 17),
+                                    extra('IT03', 'HR', 'low', 'security rude', 33),
+                                    extra('IT14', 'Supply Chain', 'low', 'Potatoes rotten', 0)]}
+    with sqlite3.connect(tmp_path / 'trugvox.db') as connection:
+        connection.execute('INSERT INTO local_predictions VALUES(?,?,?,?)', (cid, cid, json.dumps(result), 1))
+    queue, root = '/api/v1/department/queue', '/api/v1/department/complaints/'
+    everything = client.get(queue, headers=auth('operator')).json()['items']
+    assert sorted((item['department'], tuple(item['issues'])) for item in everything) == [
+        ('HR', ('IT03',)), ('Store Ops', ('IT11',)), ('Supply Chain', ('IT15',))]  # extra in the main department is not repeated
+    for headers, department in ((supply, 'Supply Chain'), (ops, 'Store Ops'), (hr, 'HR')):
+        items = client.get(queue, headers=headers).json()['items']
+        assert [(item['id'], item['department']) for item in items] == [(cid, department)]
+    # Each department follows up on its own route; one department's progress does not change another's.
+    ops_case = client.get(root + cid, headers=ops).json()
+    saved = client.post(root + cid + '/followup', headers=ops,
+                        json={'state': 'ACKNOWLEDGED', 'note': 'AC technician called', 'route': ops_case['route'], 'version': 0})
+    assert saved.status_code == 200, saved.text
+    assert client.get(root + cid, headers=ops).json()['state'] == 'ACKNOWLEDGED'
+    assert client.get(root + cid, headers=supply).json()['state'] == 'OPEN'
+    admin_view = client.get(root + cid + '?department=HR', headers=auth('operator')).json()
+    assert admin_view['department'] == 'HR' and admin_view['issues'] == ['IT03']
+    # A human review replaces the model's routing, including its additional issues.
+    review(client, cid, 'Store Ops')
+    assert [item['department'] for item in client.get(queue, headers=auth('operator')).json()['items']] == ['Store Ops']

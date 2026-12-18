@@ -8,7 +8,8 @@ const CHANNELS = {online: 'Online review', in_app: 'In-app feedback', staff: 'St
 const PAGE = 30;
 const EXT = {'image/jpeg': 'jpg', 'image/png': 'png', 'audio/wav': 'wav'};
 
-function CaseDetail({id, request, canUpdate, onSaved, onClose, report}) {
+function CaseDetail({id, department, request, canUpdate, onSaved, onClose, report}) {
+  const scope = department ? '?department=' + encodeURIComponent(department) : '';
   const [row, setRow] = useState(null);
   const [next, setNext] = useState('');
   const [note, setNote] = useState('');
@@ -16,10 +17,10 @@ function CaseDetail({id, request, canUpdate, onSaved, onClose, report}) {
   const title = useRef(null);
 
   const load = useCallback(async () => {
-    const data = await (await request('department/complaints/' + id)).json();
+    const data = await (await request('department/complaints/' + id + scope)).json();
     setRow(data);
     setNext(data.next_states[0] || '');
-  }, [id, request]);
+  }, [id, scope, request]);
 
   useEffect(() => { setRow(null); load().catch(report); }, [load, report]);
   useEffect(() => { if (row) title.current?.focus(); }, [row?.version, id]);
@@ -28,7 +29,7 @@ function CaseDetail({id, request, canUpdate, onSaved, onClose, report}) {
 
   async function download(kind) {
     try {
-      const blob = await (await request('department/complaints/' + id + '/media/' + kind)).blob();
+      const blob = await (await request('department/complaints/' + id + '/media/' + kind + scope)).blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -56,6 +57,7 @@ function CaseDetail({id, request, canUpdate, onSaved, onClose, report}) {
   return <section className="department-case">
     <h3 tabIndex={-1} ref={title}>Complaint {id}</h3>
     <p>{[row.department, ROUTES[row.routing_source], STATES[row.state]].join(' · ')}</p>
+    {row.issues?.length > 0 && <p>Issues for {row.department}: {row.issues.join(', ')}</p>}
     <h4>Original evidence</h4>
     <p className="department-original">{row.text || 'Original evidence is the call recording.'}</p>
     {row.transcript && <><h4>Generated call transcript</h4><p className="department-original">{row.transcript}</p></>}
@@ -127,15 +129,15 @@ export function DepartmentQueue({request, initial}) {
       </label>
     </div>
     <p role="status">{status || `${queue.total} assigned complaint${queue.total === 1 ? '' : 's'}`}</p>
-    {open && <CaseDetail key={open} id={open} request={request} canUpdate={initial.can_update} report={report}
+    {open && <CaseDetail key={open.id + open.department} id={open.id} department={open.department} request={request} canUpdate={initial.can_update} report={report}
       onSaved={async () => { await refresh(); setStatus('Follow-up saved and audited.'); }} onClose={() => setOpen(null)} />}
     <div className="department-list">
-      {queue.items.map(row => <article key={row.id}>
+      {queue.items.map(row => <article key={row.id + row.department}>
         <div>
           <h3>{[CHANNELS[row.channel] || row.channel, row.store_id || 'Unknown store'].join(' · ')}</h3>
-          <p>{[row.department, row.region, row.severity, STATES[row.state], ROUTES[row.routing_source]].filter(Boolean).join(' · ')}</p>
+          <p>{[row.department, row.issues?.join(', '), row.region, row.severity, STATES[row.state], ROUTES[row.routing_source]].filter(Boolean).join(' · ')}</p>
         </div>
-        <button type="button" onClick={() => { setStatus(''); setOpen(row.id); }}>Open complaint</button>
+        <button type="button" onClick={() => { setStatus(''); setOpen({id: row.id, department: row.department}); }}>Open complaint</button>
       </article>)}
       {!queue.items.length && <p>No complaints match these filters.</p>}
       <div className="department-pagination">
