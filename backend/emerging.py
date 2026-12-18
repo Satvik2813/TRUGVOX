@@ -25,6 +25,21 @@ def week_of(timestamp):
     return day - timedelta(days=day.weekday())
 
 
+def latest_data_week(connection, current_week):
+    """The most recent completed week that holds a normal week's worth of records (at least half the median).
+
+    A workspace with an imported history (e.g. the organizer dataset) then opens on its latest real week instead of
+    an empty calendar week; a handful of fresh test reports does not count as a week of data."""
+    counts = [(date.fromisoformat(row[0]), row[1]) for row in connection.execute(
+        "SELECT date(created,'unixepoch','weekday 0','-6 days') AS w,count(*) FROM complaints GROUP BY w ORDER BY w")]
+    counts = [(week, n) for week, n in counts if week < current_week]
+    if not counts:
+        return None
+    ordered = sorted(n for _, n in counts)
+    floor = ordered[len(ordered) // 2] / 2
+    return max(week for week, n in counts if n >= floor)
+
+
 def upper_tail(count, total, share):
     # Sum the binomial tail from the observed count, avoiding cancellation near zero.
     term = math.exp(math.lgamma(total + 1) - math.lgamma(count + 1) - math.lgamma(total - count + 1)
@@ -161,7 +176,9 @@ def register_emerging(app, db, auth):
     @app.get('/api/v1/emerging-issues', dependencies=[Depends(auth)])
     def emerging_issues(week: date | None = None):
         current_week = week_of(datetime.now(timezone.utc).timestamp())
-        week = week or current_week - WEEK
+        if week is None:
+            with db() as connection:
+                week = latest_data_week(connection, current_week) or current_week - WEEK
         if week.weekday() != 0 or not date(2000, 1, 1) <= week < current_week:
             raise HTTPException(422, 'Select a completed UTC week starting Monday')
         start = week - BASELINE_WEEKS * WEEK

@@ -3,7 +3,7 @@ import json
 import time as clock
 import unicodedata
 from collections import defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
@@ -79,7 +79,16 @@ def register_duplicates(app, db, auth):
 
     @app.get('/api/v1/duplicates', dependencies=[Depends(auth)])
     def candidates(until: date | None = None, days: int = Query(default=30, ge=1, le=90)):
-        until = until or datetime.now(IST).date()
+        if until is None:
+            from backend.emerging import WEEK, latest_data_week, week_of
+            with db() as connection:
+                until = datetime.now(IST).date()
+                last = latest_data_week(connection, week_of(datetime.now(timezone.utc).timestamp()))
+                recent = connection.execute('SELECT count(*) FROM complaints WHERE created>=?',
+                                            ((datetime.now(IST) - timedelta(days=days)).timestamp(),)).fetchone()[0]
+                # A few fresh test reports on top of an imported history: open on the latest week of real data.
+                if last is not None and recent < 50:
+                    until = last + WEEK - timedelta(days=1)
         if not date(2000,1,1) <= until < date.max:
             raise HTTPException(422, 'Choose a valid last date')
         end = datetime.combine(until + timedelta(days=1), time.min, IST).timestamp()
