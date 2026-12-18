@@ -129,3 +129,29 @@ def test_endpoint_respects_scope_and_uses_as_of_predictions_and_exposure(tmp_pat
     assert flag['observed']==2 and [item['complaint_id'] for item in flag['evidence']]==qualifying
     assert future_prediction not in [item['complaint_id'] for item in flag['evidence']]
     assert c.get('/api/v1/emerging-issues',headers=auth,params={'week':str(week+timedelta(days=1))}).status_code==422
+
+
+def test_imported_organizer_history_counts_with_labels_added_after_import(tmp_path):
+    # Imported records are labelled after import by the pinned model from their own text; those labels count for
+    # the week the record belongs to. A live record labelled after the week's close still does not count.
+    app = create_app(tmp_path, 'test-token')
+    c = TestClient(app)
+    week = week_of(datetime.now(timezone.utc).timestamp()) - 3 * WEEK
+    labelled_later = datetime.now(timezone.utc).timestamp()
+    with app.state.workspace_sync.queue.connect() as db:
+        for source in ('organizer_csv', None):
+            store = 'S-1' if source else 'S-2'
+            for period in [week] + [week - index * WEEK for index in range(1, 9)]:
+                for index in range(5):
+                    cid = f'{store}/{period}/{index}'
+                    created = utc_start(period) + 60 + index
+                    payload = {**PAYLOAD, 'store_id': store, **({'intake_source': source} if source else {})}
+                    db.execute('INSERT INTO complaints(id,idempotency,payload,status,created) VALUES(?,?,?,?,?)',
+                               (cid, cid, json.dumps(payload), 'ANALYSIS_PENDING', created))
+                    issue = 'fixture-a' if period == week and index < 3 else 'fixture-b'
+                    db.execute('INSERT INTO local_predictions VALUES(?,?,?,?)',
+                               ('p-' + cid, cid, prediction(issue).model_dump_json(), labelled_later))
+    report = c.get('/api/v1/emerging-issues', headers=AUTH, params={'week': str(week)}).json()
+    assert report['eligible_stores'] == 1
+    flag, = report['flags']
+    assert flag['store_id'] == 'S-1' and flag['issue_type_id'] == 'fixture-a' and flag['observed'] == 3

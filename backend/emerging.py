@@ -187,7 +187,11 @@ def register_emerging(app, db, auth):
             complaints = connection.execute("""SELECT c.id,c.created,c.payload,p.result,t.result AS transcript FROM visible_complaints c
                 LEFT JOIN transcripts t ON t.complaint_id=c.id AND t.created<?
                 LEFT JOIN local_predictions p ON p.id=(
-                    SELECT id FROM local_predictions WHERE complaint_id=c.id AND created>=c.created AND created<?
+                    SELECT id FROM local_predictions WHERE complaint_id=c.id AND created>=c.created
+                      -- A live record counts only with a label that existed by the week's close. An imported organizer
+                      -- record is labelled later by the pinned model from its own text alone, so its label carries no
+                      -- later information and is used as of the week it belongs to.
+                      AND (created<? OR json_extract(c.payload,'$.intake_source')='organizer_csv')
                     ORDER BY created DESC,id DESC LIMIT 1)
                 WHERE c.created>=? AND c.created<? ORDER BY c.created,c.id""",
                 (cutoff, cutoff, utc_start(start), cutoff)).fetchall()
