@@ -548,3 +548,13 @@ body.trugvox-launcher {
   .trugvox-admin .workspace-main :is(.overview-filters,.chart-panel,.card,.ops-panel),
   .trugvox-portal :is(.department-page,.intake-page) { box-shadow: none; }
 }
+
+/* RT-05 demo page */
+.trugvox-admin .demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; margin-top: 12px; }
+.trugvox-admin .demo-example, .trugvox-admin .demo-flag { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.trugvox-admin .demo-example h4, .trugvox-admin .demo-flag h4 { margin: 0 0 4px; }
+.trugvox-admin .demo-example p { margin: 8px 0; }
+.trugvox-admin .demo-flag { margin-top: 12px; }
+.trugvox-admin .demo-flag blockquote, .trugvox-admin .demo-brief blockquote { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 3px solid #f39a45; }
+.trugvox-admin .demo-brief { margin-top: 12px; }
+.trugvox-admin .demo-brief-item { font-weight: 600; margin: 14px 0 4px; }

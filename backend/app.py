@@ -719,6 +719,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     from backend.organization import register_organization
     from backend.taxonomy import read_taxonomy as _read_taxonomy
     register_organization(app, auth, stores, _read_taxonomy)
+    from backend.model1_demo import register_model1_demo
+    register_model1_demo(app, auth, mode, stores)
     from backend.cloud_results import register_cloud_results
     register_cloud_results(app, auth, cloud, mode, worker.enabled)
     from backend.competition_views import register_competition_views

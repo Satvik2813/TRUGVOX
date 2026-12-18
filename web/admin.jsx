@@ -32,6 +32,7 @@ const PAGES = {
   'Trend analysis': ['INTELLIGENCE', 'Trend analysis', 'Weekly volume by channel and classified issue, with regional top-five issues.'],
   'Store analytics': ['STORE NETWORK', 'Understand the local picture.', 'Observed feedback across stores, regions, channels and reviewed outcomes.'],
   'Regional report': ['REGIONAL INTELLIGENCE', 'Give every region the evidence.', 'Generate receipt-time briefs from actual local records.'],
+  'RT-05 Demo': ['RT-05 · OFFLINE MODEL 1', 'Voice-of-Store, live.', 'Every RT-05 requirement, run by Model 1 on this laptop. Click and show.'],
   'Evaluation Centre': ['RT-05 COMPETITION', 'Evaluation Centre', 'Official scorer output, runtime and weekly regional briefs.'],
   'Model Benchmarks': ['RT-05 COMPETITION', 'Model Benchmarks', 'Official evaluator results for every measured model run.'],
   'Official Submission Export': ['RT-05 COMPETITION', 'Official Submission Export', 'Package checks and downloads for teamID_R5.zip.'],
@@ -48,10 +49,10 @@ const GROUPS = [
   ['OPERATIONS', [['Store directory', '⌂'], ['Department Portal', '⚑'], ['Review queue', '☑'], ['Severity & escalations', '⚠'],
     ['Emerging issues', '↯'], ['Evidence Centre', '⌕'], ['Incidents', '▱'], ['Duplicate reports', '⧉']]],
   ['INTELLIGENCE', [['Language analytics', '文'], ['Trend analysis', '↗'], ['Store analytics', '▦'], ['Regional report', '▤']]],
-  ['COMPETITION', [['Evaluation Centre', '★'], ['Model Benchmarks', '≋'], ['Official Submission Export', '⇩']]],
+  ['COMPETITION', [['RT-05 Demo', '▶'], ['Evaluation Centre', '★'], ['Model Benchmarks', '≋'], ['Official Submission Export', '⇩']]],
   ['ADMINISTRATION', [['Organization', '⌂'], ['Users & permissions', '◉'], ['Audit logs', '☰'], ['Data import', '⇧'], ['Processing jobs', '◷'], ['Settings', '⚙']]],
 ];
-const ADMIN_ONLY = new Set(['Department Portal', 'Evaluation Centre', 'Model Benchmarks', 'Official Submission Export', 'Users & permissions', 'Audit logs']);
+const ADMIN_ONLY = new Set(['RT-05 Demo', 'Department Portal', 'Evaluation Centre', 'Model Benchmarks', 'Official Submission Export', 'Users & permissions', 'Audit logs']);
 
 const App = createContext(null);
 const useApp = () => useContext(App);
@@ -648,6 +649,144 @@ function RegionalReport() {
   </>;
 }
 
+// ---------- RT-05 demo (offline Model 1) ----------
+// Every example below was tested on Model 1; results are produced live by the model, never shown from a script.
+const DEMO_EXAMPLES = [
+  {title: 'Allergen, Hinglish', channel: 'online', store: 'ST-NWRDO', rating: 1, expect: 'IT18 · critical · Merchandising',
+    text: 'Saffron Choice biscuit packet pe no peanuts likha tha, Kothrud store se liya, beti ko khaate hi allergic reaction hua, face swell ho gaya, hospital le gaye. Label galat hai'},
+  {title: 'Expired product, English', channel: 'online', store: 'ST-DK8JZ', rating: 1, expect: 'IT16 · critical · Store Ops',
+    text: 'The paneer I bought yesterday at Velachery was 4 days past expiry and my son had a stomach ache after eating it.'},
+  {title: 'Freezer, Tamil', channel: 'online', store: 'ST-DK8JZ', rating: 2, expect: 'IT10 · high · Store Ops',
+    text: 'Velachery store la freezer work aagala, ice cream ellam urugiduchu, curd kooda pulichiduchu'},
+  {title: 'Checkout queue, Marathi', channel: 'online', store: 'ST-NWRDO', rating: 2, expect: 'IT01 · low · Store Ops',
+    text: 'Kothrud store madhe billing la khup mothi rang hoti, 40 minute ubha rahilo, fakt ek counter chalu hota'},
+  {title: 'Payment failed, Hinglish (no store needed)', channel: 'in_app', store: 'online-only', rating: 1, expect: 'IT27 · medium · Digital',
+    text: 'UPI se 840 rupees kat gaye par order fail ho gaya, refund bhi nahi aaya do din se'},
+  {title: 'Price mismatch, Hinglish', channel: 'online', store: 'ST-RQ90E', rating: 2, expect: 'IT19 · low · Merchandising',
+    text: 'Powai store mein shelf pe atta 299 likha tha par bill mein 349 laga'},
+  {title: 'Praise (not escalated)', channel: 'online', store: 'ST-EKO62', rating: 5, expect: 'NI01 · not actionable',
+    text: 'Staff at Saffron Express Dadar was very helpful today, found everything quickly. Thank you!'},
+  {title: 'Four problems, three departments', channel: 'online', store: 'ST-BLYKN', rating: 1, expect: 'HR + Supply Chain + Store Ops',
+    text: 'POTATOES KULLIPOINAI, MILK PALGIPOINAI, AC WORK CHESTHALE , security guard was very rude to my mother'},
+];
+const DEMO_RESULTS = [
+  ['Classification (0.5 issue macro-F1 + 0.25 severity + 0.25 actionable)', '0.947'],
+  ['Issue type macro-F1', '0.940'], ['Severity weighted-F1', '0.944'], ['Actionable F1', '0.962'],
+  ['Lead score (public IT17 incident, flagged 1 week before the naive detector)', '0.50'],
+  ['Primary score = 0.6 × classification + 0.4 × lead', '0.768'], ['Organisers\u2019 baseline primary score', '0.481'],
+  ['Escalated as actionable that are truly actionable (1,805 records)', '95.5%'],
+  ['Escalated as high or critical that are truly actionable (416 records)', '96.9%'],
+  ['Flags per week (limit 3)', '2.5 public · 3.0 hidden'],
+];
+const ESCALATION_RULE = [
+  ['critical', 'Harm or imminent danger: injury, illness, hospital visit, allergic reaction, assault', 'Owning department + regional manager, same day'],
+  ['high', 'Safety, allergens, food safety, hygiene, staff misconduct (policy floor)', 'Owning department within 24 hours'],
+  ['medium', 'Repeated or costly; failed payments (money held)', 'Department queue + weekly brief'],
+  ['low', 'Minor, one-off', 'Weekly regional brief'],
+];
+
+function DemoExample({example}) {
+  const {api, open} = useApp();
+  const [state, setState] = useState(null);
+  async function send() {
+    setState({busy: 'Sending…'});
+    const r = await fetch('/api/v1/customer/' + example.channel, {method: 'POST',
+      headers: {'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID()},
+      body: JSON.stringify({store: example.store, rating: example.rating, text: example.text})});
+    if (!r.ok) throw Error('Submission failed (HTTP ' + r.status + ')');
+    const {feedback_id: id} = await r.json();
+    setState({busy: 'Model 1 is reading it…', id});
+    for (let i = 0; i < 40; i++) {
+      const record = await (await api('complaints/' + id)).json();
+      if (record.prediction) return setState({id, p: record.prediction});
+      await new Promise(done => setTimeout(done, 1500));
+    }
+    setState({id, error: 'Still analysing; open it from the Overview feed in a moment.'});
+  }
+  const p = state?.p;
+  return <article className="demo-example">
+    <h4>{example.title}</h4>
+    <small>{CHANNEL_LABEL[example.channel]} · {example.store}{example.rating ? ' · ' + example.rating + '★' : ''}</small>
+    <p>“{example.text}”</p>
+    <div className="tools"><Act onClick={send} disabled={!!state?.busy}>{state?.busy || (p ? 'Send again' : 'Send to Model 1')}</Act>
+      {state?.id && !state.busy && <button type="button" onClick={() => open(state.id)}>Open evidence</button>}</div>
+    {state?.error && <p className="empty">{state.error}</p>}
+    {p && <Table headers={['Issue', 'Severity', 'Department', 'Actionable', 'Evidence']} rows={[
+      [p.issue_type_id + ' ' + (p.issue_name || ''), p.severity, p.owner_department || 'None', p.actionable ? 'Yes' : 'No',
+        (p.evidence || []).map(e => e.quote).join(' … ')],
+      ...(p.additional_issues || []).map(e => [e.issue_type_id + ' ' + (e.issue_name || ''), e.severity, e.owner_department,
+        e.actionable ? 'Yes' : 'No', e.evidence?.quote])]} />}
+  </article>;
+}
+
+function BriefText({text}) {
+  return <div className="demo-brief">{text.split('\n').filter(Boolean).map((line, i) => {
+    const clean = line.replace(/\*\*/g, '');
+    if (line.startsWith('# ')) return <h4 key={i}>{clean.slice(2)}</h4>;
+    if (/^\s+- /.test(line)) return <blockquote key={i}>{clean.replace(/^\s+- /, '')}</blockquote>;
+    return <p key={i} className={/^\d+\. /.test(line) ? 'demo-brief-item' : undefined}>{clean}</p>;
+  })}</div>;
+}
+
+function RT05Demo() {
+  const {api, health} = useApp();
+  const ready = health?.mode === 'offline' && String(health?.analysis_model || '').startsWith('model1');
+  const [weeks, setWeeks] = useState([]);
+  const [detectWeek, setDetectWeek] = useState('2026-05-11');
+  const [briefWeek, setBriefWeek] = useState('2026-08-10');
+  const [flags, setFlags] = useState(null);
+  const [brief, setBrief] = useState(null);
+  const [region, setRegion] = useState('South');
+  useEffect(() => { if (ready) api('model1/weeks').then(r => r.json()).then(d => setWeeks(d.weeks)).catch(() => {}); }, [ready, api]);
+  const post = async (path, body) => (await api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
+  if (!ready) return <section className="panel"><h2>Offline · Model 1 is not running</h2>
+    <p>This page runs Model 1 itself. Use <strong>Switch mode</strong> (top right) and open <strong>Offline · Model 1 (ZENITH rules)</strong>.</p></section>;
+  const weekSelect = (value, set) => <select value={value} onChange={e => set(e.target.value)} aria-label="Week">
+    {(weeks.length ? weeks : [value]).map(w => <option key={w}>{w}</option>)}</select>;
+  return <>
+    <section className="panel"><h2>1 · Read, classify and route any message</h2>
+      <p>Click <strong>Send to Model 1</strong>. The message goes in through the customer portal, Model 1 labels it offline,
+        and you see the issue type, severity, owning department and actionable flag, with the customer’s own words as evidence.</p>
+      <div className="demo-grid">{DEMO_EXAMPLES.map(e => <DemoExample key={e.title} example={e} />)}</div></section>
+
+    <section className="panel"><h2>2 · Severity and escalation rule</h2>
+      <p>Severity = the higher of the taxonomy’s policy floor and the impact in the text. It is never lowered below the floor.
+        Actionable = a real issue, specific, and routable (store known, or an order, app, payment, refund or loyalty issue).</p>
+      <Table headers={['Severity', 'When', 'Goes to']} rows={ESCALATION_RULE} />
+      <p>An emerging-issue flag goes to the regional manager with its evidence.</p></section>
+
+    <section className="panel"><h2>3 · Emerging-issue detector (the official command)</h2>
+      <p>Runs <code>python FULL_CODE/detect.py --feedback … --as-of WEEK --out …</code>, the exact command the jury runs.
+        It only uses feedback up to that week’s Sunday, and each flag cites at least two records from that store and week.</p>
+      <div className="tools">{weekSelect(detectWeek, setDetectWeek)}
+        <Act className="primary" onClick={async () => { setFlags(null); setFlags(await post('model1/detect', {as_of: detectWeek})); }}>Run detector for this week</Act></div>
+      {flags && <>
+        <p>{flags.flags.length} flag{flags.flags.length === 1 ? '' : 's'} for the week of {flags.as_of} · ran in {flags.seconds} s on this laptop (limit 600 s) · no internet</p>
+        {flags.flags.map(f => <article key={f.store_id + f.issue_type_id} className="demo-flag">
+          <h4>{f.issue_type_id} at {f.store_name || f.store_id} ({f.store_id}) · confidence {Number(f.confidence).toFixed(2)}</h4>
+          <small>{f.evidence_count} evidence records this week</small>
+          {f.evidence.map(e => <blockquote key={e.feedback_id}>“{e.text}” <small>({OFFICIAL_LABEL[e.channel] || e.channel} · {e.feedback_id})</small></blockquote>)}
+        </article>)}
+        {detectWeek === '2026-05-11' && <p>The public worked example is IT17 at Saffron Market Kankarbagh (ST-D69EG): the naive detector first catches it in the week of 2026-05-18, so this flag is one week earlier.</p>}
+      </>}</section>
+
+    <section className="panel"><h2>4 · Weekly regional brief</h2>
+      <p>Top 5 issues per region with owner, severity, trend arrow versus last week, affected stores and evidence quotes.</p>
+      <div className="tools">{weekSelect(briefWeek, setBriefWeek)}
+        <Act className="primary" onClick={async () => { setBrief(null); setBrief(await post('model1/brief', {as_of: briefWeek})); }}>Generate briefs</Act></div>
+      {brief && <>
+        <div className="tools">{Object.keys(brief.regions).map(r => <button type="button" key={r} aria-pressed={r === region}
+          className={r === region ? 'primary' : undefined} onClick={() => setRegion(r)}>{r}</button>)}</div>
+        {brief.regions[region] && <BriefText text={brief.regions[region]} />}
+      </>}</section>
+
+    <section className="panel"><h2>5 · Score and precision statement</h2>
+      <p>Measured with the official <code>evaluate.py</code> formulas on the public labelled weeks, with labels predicted
+        out-of-fold (5-fold), so Model 1 never scores records it trained on. Source: Model 1 README.</p>
+      <Table headers={['Measure', 'Result']} rows={DEMO_RESULTS} /></section>
+  </>;
+}
+
 // ---------- competition ----------
 function EvaluationCentre() {
   const {api, download} = useApp();
@@ -879,7 +1018,7 @@ const VIEWS = {
   'Store directory': StoreDirectory, 'Department Portal': DepartmentPortalView, 'Review queue': ReviewQueue, 'Severity & escalations': SeverityView,
   'Emerging issues': EmergingIssues, 'Evidence Centre': EvidenceCentre, 'Duplicate reports': Duplicates,
   'Language analytics': LanguageView, 'Trend analysis': TrendView, 'Store analytics': StoreAnalytics, 'Regional report': RegionalReport,
-  'Evaluation Centre': EvaluationCentre, 'Model Benchmarks': Benchmarks, 'Official Submission Export': SubmissionExport,
+  'RT-05 Demo': RT05Demo, 'Evaluation Centre': EvaluationCentre, 'Model Benchmarks': Benchmarks, 'Official Submission Export': SubmissionExport,
   'Organization': Organization, 'Users & permissions': Users, 'Audit logs': AuditLogs, 'Data import': DataImport, 'Processing jobs': ProcessingJobs, 'Settings': Settings,
 };
 const INTAKE_PATHS = {'/intake/online': ['Online reviews', 'online'], '/intake': ['Internal feedback', 'in_app'], '/intake/in-app': ['Internal feedback', 'in_app'],
