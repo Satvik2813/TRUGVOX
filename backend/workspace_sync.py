@@ -194,3 +194,35 @@ def register_publication(app, db, auth, sync):
                 ORDER BY j.rowid DESC LIMIT 100""",
                 (not user.stores, user.hr_access, not user.regions, json.dumps(user.regions))).fetchall()
         return {'enabled':sync.cloud is not None,'events':[dict(row) for row in rows]}
+
+
+class WorkspaceRetry(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+def register_workspace_retry(app, db, auth):
+    """Administrator retry of a prediction or report that Supabase rejected, after the cause was fixed
+    (for example a model version that was not yet registered). Incidents use the reconciliation review."""
+    @app.post('/api/v1/delivery/workspace/{event_id}/retry', dependencies=[Depends(auth)])
+    def retry(event_id: str, body: WorkspaceRetry):
+        user = principal.get()
+        if user.role != 'admin':
+            raise HTTPException(403, 'Administrator access required')
+        if not body.note.strip():
+            raise HTTPException(422, 'Retry justification required')
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row = c.execute("SELECT id,payload,state FROM delivery_jobs WHERE id=?", (event_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, 'Delivery event not found')
+            payload = json.loads(row['payload'])
+            if payload.get('kind') not in ('prediction', 'report') or row['state'] not in ('CONFLICT', 'FAILED'):
+                raise HTTPException(422, 'Only held prediction or report deliveries can be retried here')
+            if payload.get('complaint_id'):
+                if not c.execute('SELECT 1 FROM visible_complaints WHERE id=?', (payload['complaint_id'],)).fetchone():
+                    raise HTTPException(404, 'Delivery event not found')
+                c.execute('INSERT INTO audit(complaint_id,event,detail,created) VALUES(?,?,?,?)',
+                          (payload['complaint_id'], 'WORKSPACE_DELIVERY_RETRY',
+                           json.dumps({'actor': user.id, 'event_id': event_id, 'note': body.note.strip()}), time.time()))
+            c.execute("UPDATE delivery_jobs SET state='PENDING',error=NULL,due=0 WHERE id=?", (event_id,))
+        return {'id': event_id, 'state': 'PENDING'}

@@ -393,7 +393,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
 
     @app.get('/api/v1/health')
     def health():
-        return {'status': 'ok', 'mode': mode, 'analysis_provider': inference.provider,
+        return {'status': 'ok', 'mode': mode, 'analysis_provider': ('api' if inference.provider == 'hybrid' and os.environ.get('TRUGVOX_ONLINE_ANALYSIS') == 'api' else inference.provider),
                 'portal_auth': 'SUPABASE' if portal_auth else 'LOCAL',
                 'transcription': 'GROQ_CONFIGURED' if transcription.enabled else 'UNAVAILABLE',
                 'inference': 'CONFIGURED' if inference.enabled else 'UNAVAILABLE',
@@ -682,6 +682,8 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     from backend.operations import register
     register(app, db, auth, event, public, data, Intake, submit, workspace_sync)
     register_publication(app, db, auth, workspace_sync)
+    from backend.workspace_sync import register_workspace_retry
+    register_workspace_retry(app, db, auth)
     from backend.organizer_import import register_organizer_import
     register_organizer_import(app, db, auth, event, stores, mode)
     from backend.duplicates import register_duplicates
@@ -799,7 +801,7 @@ def create_app(data_dir=None, token=None, *, intelligence_engine=None, taxonomy=
     @app.get('/api/v1/system/integrations', dependencies=[Depends(auth)])
     def integrations():
         return {
-            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', ''), 'hybrid': 'Local model first, free cloud model for uncertain or serious cases', 'api': 'API: NVIDIA Kimi first, then OpenRouter Nemotron (free)'}.get(inference.provider, 'Local checkpoint'),
+            'mode':mode, 'analysis_provider':{'nvidia': 'NVIDIA Kimi K3.1 Pro', 'openrouter': 'OpenRouter ' + getattr(getattr(inference.engine, 'adapter', None), 'model', ''), 'hybrid': ('API: NVIDIA Kimi first, then OpenRouter (free)' if os.environ.get('TRUGVOX_ONLINE_ANALYSIS') == 'api' else 'Local model first, free cloud model for uncertain or serious cases')}.get(inference.provider, 'Local checkpoint'),
             'analysis_configured':inference.enabled, 'analysis_reason':inference.gate if not inference.enabled else None,
             'groq_configured':transcription.enabled, 'supabase_delivery_configured':cloud is not None,
             'google_delivery_configured':bool(worker.enabled and getattr(handler,'google',None)),

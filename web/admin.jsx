@@ -778,7 +778,13 @@ function ProcessingJobs() {
     <h3>Supabase workspace writes</h3>
     <Loading state={workspace}>{w => <><p>{w.enabled ? 'Incidents, predictions and report summaries are queued for Supabase.' : 'Supabase delivery is offline. Workspace changes are saved in the local queue.'}</p>
       <Table headers={['Record', 'State', 'Attempts', 'Details', 'Action']} rows={w.events.map(i => [i.kind, i.state, String(i.attempts), i.error || '',
-        i.kind === 'incident' && i.state === 'CONFLICT' && admin ? <Act onClick={() => openIncident(i.id)}>Reconcile incident</Act> : ''])} /></>}</Loading>
+        i.kind === 'incident' && i.state === 'CONFLICT' && admin ? <Act onClick={() => openIncident(i.id)}>Reconcile incident</Act>
+          : ['prediction', 'report'].includes(i.kind) && ['CONFLICT', 'FAILED'].includes(i.state) && admin
+            ? <button type="button" onClick={() => setPanel({kind: 'workspace-retry', id: i.id})}>Retry after fixing cause</button> : ''])} /></>}</Loading>
+    {panelState?.kind === 'workspace-retry' && <Justified label="Required justification: what was fixed" onSubmit={note => <Act onClick={async () => {
+      if (!note.trim()) throw Error('Add a justification');
+      await post('delivery/workspace/' + panelState.id + '/retry', {note}); tell('Delivery queued for retry.'); refresh();
+    }}>Confirm retry</Act>} />}
     {panelState?.kind === 'retry' && <Justified label="Required retry justification" onSubmit={note => <Act onClick={async () => {
       if (!note.trim()) throw Error('Add a retry justification');
       await post('delivery/' + panelState.id + '/retry', {note}); tell('Retry queued; delivery runs only when online sync is configured'); refresh();
@@ -905,7 +911,7 @@ function Workspace({token, identity, health, lock}) {
   const View = VIEWS[route.view];
   const online = health?.mode === 'online';
   const offlineModel = (health?.analysis_model || '').startsWith('model1') ? 'Model 1 (ZENITH rules)' : (health?.analysis_model || '').startsWith('model2') ? 'Model 2 (all Indian languages)' : 'Local model';
-  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model', hybrid: 'Local model + free cloud model'})[health?.analysis_provider] || (health?.analysis_model ? 'API: Kimi → OpenRouter' : null) || offlineModel : offlineModel;
+  const model = online ? ({nvidia: 'NVIDIA Kimi K3.1 Pro', openrouter: 'OpenRouter free model', hybrid: 'Local model + free cloud model', api: 'API: NVIDIA Kimi → OpenRouter (free)'})[health?.analysis_provider] || (health?.analysis_model ? 'API: Kimi → OpenRouter' : null) || offlineModel : offlineModel;
   return <App.Provider value={ctx}>
     <a className="skip" href="#main">Skip to content</a>
     <aside className="app-sidebar" aria-label="Application navigation">

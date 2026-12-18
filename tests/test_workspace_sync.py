@@ -92,3 +92,22 @@ def test_conflicted_incident_blocks_its_next_revision_without_blocking_other_wor
         worker = WorkspaceSync(tmp_path/'trugvox.db',cloud)
         assert [worker.run_once() for _ in range(3)] == ['CONFLICT','DONE','IDLE']
     assert seen == ['incident','report']
+
+
+def test_admin_can_retry_a_held_prediction_delivery(tmp_path):
+    import json as _json
+    import sqlite3 as _sqlite3
+    from fastapi.testclient import TestClient as _Client
+    from backend.app import create_app as _create
+    caller = _Client(_create(tmp_path, 'operator'))
+    created = caller.post('/api/v1/customer/online', json={'text': 'Queue was long', 'rating': 2, 'store': 'unknown'},
+                          headers={'Idempotency-Key': 'retry-1'}).json()
+    with _sqlite3.connect(tmp_path / 'trugvox.db') as c:
+        c.execute("INSERT INTO delivery_jobs(id,key,payload,state) VALUES('ev1','prediction:p1',?,'CONFLICT')",
+                  (_json.dumps({'kind': 'prediction', 'id': 'p1', 'complaint_id': created['feedback_id']}),))
+    admin = {'Authorization': 'Bearer operator'}
+    assert caller.post('/api/v1/delivery/workspace/ev1/retry', json={'note': ''}, headers=admin).status_code == 422
+    assert caller.post('/api/v1/delivery/workspace/ev1/retry', json={'note': 'Registered model version'}, headers=admin).json()['state'] == 'PENDING'
+    assert caller.post('/api/v1/delivery/workspace/ev1/retry', json={'note': 'again'}, headers=admin).status_code == 422
+    with _sqlite3.connect(tmp_path / 'trugvox.db') as c:
+        assert c.execute("SELECT count(*) FROM audit WHERE event='WORKSPACE_DELIVERY_RETRY'").fetchone()[0] == 1

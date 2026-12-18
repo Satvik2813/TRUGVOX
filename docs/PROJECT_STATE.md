@@ -22,6 +22,13 @@
 - `scripts/start.ps1` now sets the store master and taxonomy from the checksum-verified organizer pack under `~/.trugvox/organizer`, so the portals list all 60 official stores. The provisional model stays disabled in the main workspace.
 - Verified: 89 tests pass; all new views were exercised in the browser against a throwaway workspace with two fixture submissions.
 
+## Three run modes and final online acceptance (2026-12-18)
+
+- Launcher choices: Offline · Model 1 (ZENITH rules, owner's v2 engine), Offline · Model 2 (all Indian languages, owner's engine, word map only: no Bodhan GGUF installed), and Online (API). The last choice is remembered. Both model folders live unchanged in `~/.trugvox/models` (outside Git), pinned by code-tree SHA-256; Model 2's classifier was retrained locally from its own code (the Drive pickle was not loaded) and pinned. `backend/external_models.py` adapts both to the TRUGVOX prediction contract. Model 1 5-fold classification measured here: 0.9466. Model 2 needs pandas < 3.
+- Online (API): every record goes to NVIDIA Kimi first and to OpenRouter Nemotron (free) when Kimi does not answer; if neither answers the job waits and retries. One key per provider; spare keys are stored privately and not rotated to evade limits.
+- Final online E2E (main workspace, 3 TEST records): Hinglish UPI failure → Kimi IT27 medium; staff wet-floor note with photo → Kimi IT08 high; call WAV → Groq transcript → Kimi unavailable → Nemotron IT10 high. Photo and WAV in Drive, all three results in the Sheets Results tab, all three complaints and predictions in Supabase, and the Cloud results page read them back. Supabase first rejected the Nemotron result because its model version was not registered; it was registered (with Model 1 and Model 2) and the delivery retried through the new audited admin retry.
+- Known gaps: the Cloud results page shows no channel for cloud rows; Model 2's English translation stage needs the 5 GB Bodhan file.
+
 ## Desktop launcher (2026-12-18)
 
 - Owner decision: no public deployment; TRUGVOX runs like desktop software. `TRUGVOX.cmd` (and a desktop shortcut) starts `scripts/launcher.py`, which opens a mode chooser at 127.0.0.1:8765 showing readiness for each mode, then starts the backend on 127.0.0.1:8000 through `start.ps1` (offline) or `start-online.ps1` (online). Online-only variables are stripped from the offline backend environment. The dashboard and its sign-in page show the running mode and a Switch mode link. Verified: offline start (local model, no cloud), switch to online (Kimi, Groq, Supabase, Google), and cross-site POSTs rejected (403).
