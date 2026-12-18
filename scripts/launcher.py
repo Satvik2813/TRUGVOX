@@ -109,13 +109,11 @@ def readiness():
     model = (DATA / 'competition' / 'public-baseline' / 'rt05-local-model.json').exists()
     model1 = (MODELS / 'model1' / 'FULL_CODE' / 'r5lib.py').exists()
     model2 = (MODELS / 'model2' / 'models' / 'model2.pkl').exists()
-    translator = (MODELS / 'model2' / 'models' / 'bodhan-Q4_K_M.gguf').exists()
     return {
         'model1': [('Official store list, labels and taxonomy', pack), ('Model 1 engine (pinned)', model1),
                    ('English, Hinglish, Tamil, Marathi (RT-05 rules)', True), ('No internet needed', True)],
         'model2': [('Official store list, labels and taxonomy', pack), ('Model 2 engine (pinned, trained locally)', model2),
-                   ('Romanized and native-script Indian languages', True),
-                   ('English translation: ' + ('on' if translator else 'off (word map only)'), translator), ('No internet needed', True)],
+                   ('Romanized and native-script Indian languages', True), ('No internet needed', True)],
         'online': [('Groq transcription key', 'GROQ_API_KEY' in secrets), ('AI analysis: NVIDIA Kimi first, then OpenRouter (free)', cloud_ready),
                    ('Supabase sign-in and storage', {'SUPABASE_URL', 'SUPABASE_REFRESH_TOKEN'} <= secrets.keys()),
                    ('Google Drive and Sheets', 'GOOGLE_REFRESH_TOKEN' in secrets)],
@@ -127,13 +125,14 @@ def page():
     current = backend.mode
     remembered = last_mode()
 
-    def card(mode, title, subtitle, items):
-        rows = ''.join(f'<li class="{"ok" if ok else "no"}">{"✓" if ok else "✕"} {html.escape(name)}</li>' for name, ok in items)
+    def card(mode, title, items):
+        # Title and button only; a missing requirement still shows so a broken setup is visible.
+        missing = ''.join(f'<li class="no">✕ {html.escape(name)}</li>' for name, ok in items if not ok)
         active = (' <span class="badge">Running</span>' if current == mode
                   else ' <span class="badge last">Last used</span>' if remembered == mode and not current else '')
         return (f'<form method="post" action="/start" class="card"><input type="hidden" name="mode" value="{mode}">'
-                f'<h2>{title}{active}</h2><p>{subtitle}</p><ul>{rows}</ul>'
-                f'<button>{"Restart" if current == mode else "Open"} in {title}</button></form>')
+                f'<h2>{title}{active}</h2>' + (f'<ul>{missing}</ul>' if missing else '') +
+                f'<button>{"Restart" if current == mode else "Open"}</button></form>')
 
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TRUGVOX · Choose mode</title><link rel="icon" href="/brand/icon.png"><style>
@@ -142,7 +141,7 @@ def page():
 main{{max-width:1000px;width:100%}}h1{{font-size:clamp(30px,6vw,48px);letter-spacing:-.045em;margin:6px 0}}p{{color:var(--muted)}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:18px;margin-top:22px}}
 .card{{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;display:flex;flex-direction:column}}
-.card h2{{margin:0 0 4px;font-size:20px}}ul{{list-style:none;padding:0;margin:12px 0 18px;flex:1}}li{{padding:4px 0;font-size:13px}}
+.card h2{{margin:0 0 18px;font-size:20px;flex:1}}ul{{list-style:none;padding:0;margin:0 0 14px}}li{{padding:4px 0;font-size:13px}}
 .ok{{color:#17624c}}.no{{color:#93420e}}button{{font:inherit;border-radius:8px;padding:12px;cursor:pointer}}
 .badge{{font-size:11px;background:#dbf2e7;color:#14543a;border-radius:10px;padding:2px 8px;vertical-align:middle}}.badge.last{{background:#f7e8d8;color:#7c3710}}
 #status{{margin-top:18px;color:var(--muted)}}a{{color:var(--blue)}}
@@ -150,9 +149,9 @@ main{{max-width:1000px;width:100%}}h1{{font-size:clamp(30px,6vw,48px);letter-spa
 <div class="launcher-masthead"><img class="launcher-brand" src="/brand/wordmark.png" alt="TRUGVOX" width="748" height="154">
 <h1>Choose an execution mode</h1><p>Offline modes keep processing on this computer. Online uses your configured cloud services.</p></div>
 <div class="grid">
-{card('model1', MODES['model1'], 'The hackathon engine: follows the RT-05 rules and its four language varieties. Use for the official ZENITH evaluation.', ready['model1'])}
-{card('model2', MODES['model2'], 'Our broader engine: reads romanized and native-script Indian languages, including South Indian ones. No competition rules.', ready['model2'])}
-{card('online', MODES['online'], 'Supabase, Google Drive and Sheets, Groq speech-to-text, and AI analysis by NVIDIA Kimi first, then OpenRouter Nemotron (free).', ready['online'])}
+{card('model1', MODES['model1'], ready['model1'])}
+{card('model2', MODES['model2'], ready['model2'])}
+{card('online', MODES['online'], ready['online'])}
 </div><p id="status">{"Currently running: " + MODES.get(current, current) + " · <a href='" + APP_URL + "/'>open dashboard</a>" if current else "No mode running yet."}</p>
 </main></body></html>'''
 
