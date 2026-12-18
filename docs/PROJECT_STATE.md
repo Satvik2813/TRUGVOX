@@ -22,6 +22,13 @@
 - `scripts/start.ps1` now sets the store master and taxonomy from the checksum-verified organizer pack under `~/.trugvox/organizer`, so the portals list all 60 official stores. The provisional model stays disabled in the main workspace.
 - Verified: 89 tests pass; all new views were exercised in the browser against a throwaway workspace with two fixture submissions.
 
+## Offline E2E for Model 1 and Model 2 (2026-12-18)
+
+- `tools/offline_e2e.py` runs 7 records through the four portals (English, Hinglish, Tamil, Kannada, Telugu; staff photo; call transcript) on a fresh offline workspace and checks local analysis, routing, escalations, overview, offline-only cloud pages and that call audio is refused offline. Both models passed all 14 checks.
+- Model 1: issue type 6/7 (Kannada "AC not working" read as NI02, outside its RT-05 language scope); every operational record routed; freezer, wet floor and expired-product-with-illness escalated.
+- Model 2: issue type 7/7 including Kannada; the Hinglish UPI failure (IT27, no store) was not routed because Model 2 marked it not actionable; its language guess labelled Telugu as Hindi.
+- The adapters now apply the RT-05 routing rule shared with online mode: routable when the store is known or the issue is IT23-IT29; high/critical routable issues are always routed.
+
 ## Three run modes and final online acceptance (2026-12-18)
 
 - Launcher choices: Offline · Model 1 (ZENITH rules, owner's v2 engine), Offline · Model 2 (all Indian languages, owner's engine, word map only: no Bodhan GGUF installed), and Online (API). The last choice is remembered. Both model folders live unchanged in `~/.trugvox/models` (outside Git), pinned by code-tree SHA-256; Model 2's classifier was retrained locally from its own code (the Drive pickle was not loaded) and pinned. `backend/external_models.py` adapts both to the TRUGVOX prediction contract. Model 1 5-fold classification measured here: 0.9466. Model 2 needs pandas < 3.

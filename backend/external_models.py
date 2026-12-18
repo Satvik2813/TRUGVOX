@@ -18,6 +18,7 @@ from pathlib import Path
 from backend.language import estimate
 from backend.portals import CHANNELS
 
+ONLINE_ISSUES = frozenset(f'IT{number}' for number in range(23, 30))
 SHARED_MODULES = ('r5lib', 'detector', 'model2_lib', 'model2_config', 'translate_lib', 'translit', 'segment',
                   'concepts', 'free_lib', 'predict')
 
@@ -56,13 +57,18 @@ class _Base:
                               'store_id': payload.get('store_id') or None, 'rating': float(rating) if rating else float('nan'),
                               'text': text, 'created_at': None}])
 
-    def _result(self, text, row, confidence, extra=None):
+    def _result(self, text, row, confidence, extra=None, routable=True):
         issue = str(row['issue_type_id'])
         entry = self.taxonomy[issue]
+        severity = str(row['severity'])
+        # Same RT-05 routing rule as online mode: an operational issue is routed when its store is known or it is an
+        # order/app/payment/refund/loyalty issue (IT23-IT29); serious (high/critical) routable issues always are.
+        routable = bool(routable) or issue in ONLINE_ISSUES
+        actionable = bool(entry['department']) and routable and (bool(int(row['actionable'])) or severity in ('high', 'critical'))
         quote = text[:160] or text
-        result = {'issue_type_id': issue, 'issue_name': entry['name'], 'severity': str(row['severity']),
+        result = {'issue_type_id': issue, 'issue_name': entry['name'], 'severity': severity,
                   'policy_floor': entry['policy_floor'], 'owner_department': entry['department'],
-                  'actionable': bool(int(row['actionable'])), 'confidence': round(float(confidence), 4),
+                  'actionable': actionable, 'confidence': round(float(confidence), 4),
                   'model_version': self.version, 'evidence': [{'start': 0, 'end': len(quote), 'quote': quote}],
                   'detected_language': estimate(text)[0]}
         reason = str(row.get('review_reason') or '').strip()
@@ -99,7 +105,7 @@ class Model1Engine(_Base):
         scores = self.clf.m_type.decision_function(self.clf.feat.transform(self.lib.model_text(df)))[0]
         top = sorted(scores, reverse=True)
         confidence = 1 / (1 + math.exp(-2 * (top[0] - top[1]))) if len(top) > 1 else 1.0
-        return self._result(text, row, confidence)
+        return self._result(text, row, confidence, routable=bool(routable[0]))
 
 
 class Model2Engine(_Base):
@@ -122,14 +128,17 @@ class Model2Engine(_Base):
         self.version = 'model2-indic-' + digest[:12]
 
     def analyze_feedback(self, text, payload):
-        out = self.predict_mod.predict_df(self.model, self._frame(text, payload))
+        frame = self._frame(text, payload)
+        out = self.predict_mod.predict_df(self.model, frame)
         row = out.iloc[0]
+        routable = bool(self.model.stores is not None and self.predict_mod.r5lib.resolve_store(frame, self.model.stores).notna().iloc[0]) \
+            if getattr(self.model, 'stores', None) is not None else bool(payload.get('store_id'))
         english = str(row.get('english_text') or '').strip()
         language = str(row.get('language') or '').strip()
         extra = {'detected_language': language.title() if language else estimate(text)[0]}
         if english and english != text:
             extra['normalized_english'] = english[:20000]
-        return self._result(text, row, 0.9 if row.get('route') == 'core' else 0.6, extra)
+        return self._result(text, row, 0.9 if row.get('route') == 'core' else 0.6, extra, routable=routable)
 
 
 def configured_offline_engine(taxonomy):
